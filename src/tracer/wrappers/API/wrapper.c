@@ -2713,6 +2713,14 @@ Backend_Stop_Instrumentation_Runtime(int *online_mode)
 		}
 #endif /* HAVE_ONLINE */
 	}
+
+#if defined(MPI_SUPPORT)
+  int mpi_is_finalized= -1;
+  PMPI_Finalized(&mpi_is_finalized);
+  if (0 == mpi_is_finalized) {
+    PMPI_Finalize();
+  }
+#endif  /* MPI_SUPPORT */
 }
 
 void
