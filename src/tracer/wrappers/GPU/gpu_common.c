@@ -460,11 +460,10 @@ struct RegisteredStream_t *SearchAndRegisterStream(int device_id, GPU_STREAM_T s
 	deviceArray[device_id].num_streams++;
 
 	/* Append after all reserved slots, including those kept for OpenMP. */
-	Backend_ChangeNumberOfThreads(Backend_getMaximumOfThreads() + 1);
+	StreamArray[stream_idx].thread_id = Backend_IncreaseNumberOfThreads(1);
 
 	StreamArray[stream_idx].host_reference_time = 0;
 	StreamArray[stream_idx].device_reference_event = NULL;
-	StreamArray[stream_idx].thread_id = Backend_getMaximumOfThreads() - 1;
 	StreamArray[stream_idx].stream = stream;
 	StreamArray[stream_idx].stream_id = unique_stream_id;
 	gpuEventList_init(&StreamArray[stream_idx].gpu_event_list, FALSE, XTR_GPU_EVENTS_BLOCK_SIZE);

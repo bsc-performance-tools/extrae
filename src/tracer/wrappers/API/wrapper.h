@@ -229,7 +229,16 @@ void Backend_initialize_events(int, int);
 int Backend_postInitialize (int rank, int world_size, unsigned init_event, unsigned long long InitTime, unsigned long long EndTime, char **node_list);
 void Backend_updateTaskID (void);
 
-int Backend_ChangeNumberOfThreads (unsigned numberofthreads);
+/* Use the macros below instead of calling this function directly. */
+unsigned Backend_ChangeNumberOfThreads (unsigned numberofthreads, int increase_by_count);
+
+/* Ensure at least total tracing slots are available. Never shrink. */
+#define Backend_SetNumberOfThreads(total) \
+	((void) Backend_ChangeNumberOfThreads ((total), FALSE))
+
+/* Reserve count additional tracing slots and return the first new ID. */
+#define Backend_IncreaseNumberOfThreads(count) \
+	Backend_ChangeNumberOfThreads ((count), TRUE)
 
 #if defined(PTHREAD_SUPPORT)
 extern pthread_mutex_t pthreadFreeBuffer_mtx;

@@ -290,8 +290,7 @@ int pthread_create (pthread_t* p1, const pthread_attr_t* p2,
 			child_start_info->arg = p4;
 			child_start_info->routine = p3;
 			/* Append after all reserved slots, including those kept for OpenMP. */
-			child_start_info->pthreadID = Backend_getMaximumOfThreads();
-			Backend_ChangeNumberOfThreads(child_start_info->pthreadID+1);
+			child_start_info->pthreadID = Backend_IncreaseNumberOfThreads(1);
 
 			child_pthreadID = child_start_info->pthreadID;
 

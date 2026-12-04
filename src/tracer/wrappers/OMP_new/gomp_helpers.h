@@ -72,7 +72,7 @@
 {                                                                 \
   if (new_num_threads != NO_OMP_CLAUSE_NUM_THREADS)               \
   {                                                               \
-    Backend_ChangeNumberOfThreads(new_num_threads);               \
+    Backend_SetNumberOfThreads(new_num_threads);        \
   }                                                               \
 }
 #endif /* PTHREAD_SUPPORT || CUDA_SUPPORT || OPENCL_SUPPORT */

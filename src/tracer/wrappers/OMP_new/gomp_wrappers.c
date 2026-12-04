@@ -2423,7 +2423,7 @@ XTR_WRAP_GOMP(GOMP_target_update_ext,
  * omp_set_num_threads
  * omp_set_num_threads_
  * 
- * This wrapper does not emmit events, just calls Backend_ChangeNumberOfThreads.
+ * This wrapper prepares tracing slots without emitting events.
  * This is necessary when we have a call to 'omp_set_num_threads' followed by a 
  * parallel region that does not specify the 'num_threads' clause.
  * See XTR_WRAP_OMP_SET_NUM_THREADS for details. 

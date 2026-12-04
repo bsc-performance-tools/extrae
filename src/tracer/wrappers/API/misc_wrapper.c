@@ -389,7 +389,7 @@ void Extrae_init_Wrapper (void)
 		 * auto-initialization only sees 1 thread, but after the Extrae_init() call
 		 * the runtime has created more internal threads that we are not aware of.
 		 */
-		Backend_ChangeNumberOfThreads( Extrae_get_num_threads() );
+		Backend_SetNumberOfThreads(Extrae_get_num_threads());
 	}
 }
 

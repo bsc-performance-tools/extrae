@@ -74,7 +74,7 @@
 	    "may produce inconsistent results.");
 #else
 # define OMP_CLAUSE_NUM_THREADS_CHANGE(num_threads)                            \
-	Backend_ChangeNumberOfThreads(num_threads);
+	Backend_SetNumberOfThreads(num_threads);
 #endif
 
 extern int omp_get_max_threads(void);

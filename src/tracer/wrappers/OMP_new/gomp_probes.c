@@ -1612,7 +1612,7 @@ void xtr_probe_exit_GOMP_target_update_ext()
 
 void xtr_probe_exit_omp_set_num_threads(int num_threads)
 {
-	Backend_ChangeNumberOfThreads(num_threads);
+	Backend_SetNumberOfThreads(num_threads);
 }
 
 void xtr_probe_exit_omp_set_num_threads_( int ) __attribute__ ((alias( "xtr_probe_exit_omp_set_num_threads" )));

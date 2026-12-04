@@ -338,6 +338,7 @@ unsigned int buffer_size = EVT_NUM;
 unsigned file_size = 0;
 
 static unsigned maximum_NumOfThreads = 1;
+static pthread_mutex_t thread_count_mutex = PTHREAD_MUTEX_INITIALIZER;
 
 #define TMP_NAME_LENGTH     512
 #define APPL_NAME_LENGTH    512
@@ -467,7 +468,7 @@ void EXTRAE_SET_INITIALIZED(int init)
 
 static unsigned get_maximum_NumOfThreads (void)
 {
-	return maximum_NumOfThreads;
+	return __atomic_load_n (&maximum_NumOfThreads, __ATOMIC_ACQUIRE);
 }
 
 #if defined(IS_BG_MACHINE)
@@ -2129,21 +2130,48 @@ unsigned Backend_getMaximumOfThreads (void)
 	return get_maximum_NumOfThreads();
 }
 
-/******************************************************************************
- * Backend_ChangeNumberOfThreads (unsigned numberofthreads)
- ******************************************************************************/
-/* Grow tracing storage; smaller requests keep the existing slots. */
-int Backend_ChangeNumberOfThreads (unsigned numberofthreads)
+/**
+ * @brief Reserves new thread IDs or increases the total number of thread slots.
+ *
+ * A smaller total keeps the existing slots and does not reuse their IDs.
+ *
+ * @param numberofthreads  Number of slots to add when increase_by_count is TRUE,
+ *                         or the minimum total number of slots when FALSE.
+ * @param increase_by_count TRUE to add slots and reserve IDs; FALSE to ensure a minimum total.
+ * @return                 First reserved ID when TRUE, or 0 when FALSE.
+ */
+unsigned Backend_ChangeNumberOfThreads (unsigned numberofthreads, int increase_by_count)
 {
+	unsigned thread_id = 0;
+	unsigned old_num_threads;
 	unsigned new_num_threads = numberofthreads;
 
-	/* Check before storing the count or growing any thread structures. */
+	/* Make sure the requested count is within the supported limit. */
 	Check_thread_count (new_num_threads);
 
-	if (EXTRAE_INITIALIZED())
+	/* Return immediately if we already have enough slots. */
+	if (!increase_by_count && new_num_threads <= get_maximum_NumOfThreads())
+		return 0;
+
+	/* Only one thread at a time can reserve IDs or add slots. */
+	pthread_mutex_lock (&thread_count_mutex);
+	old_num_threads = get_maximum_NumOfThreads();
+	if (increase_by_count)
 	{
-		/* Just modify things if there are more threads */
-		if (new_num_threads > get_maximum_NumOfThreads())
+		/* New IDs start after the existing slots. */
+		thread_id = old_num_threads;
+		if (numberofthreads > (unsigned)INT_MAX - thread_id)
+		{
+			fprintf (stderr, PACKAGE_NAME": Error! Cannot reserve %u more thread slots; supported limit is %d.\n",
+			         numberofthreads, INT_MAX);
+			exit (EXIT_FAILURE);
+		}
+		new_num_threads += thread_id;
+	}
+
+	if (new_num_threads > old_num_threads)
+	{
+		if (EXTRAE_INITIALIZED())
 		{
 			unsigned u;
 
@@ -2151,46 +2179,45 @@ int Backend_ChangeNumberOfThreads (unsigned numberofthreads)
 			Extrae_IntelPEBS_pauseSampling();
 #endif
 	
-			/* Create the records before initializing any new per-thread fields. */
+			/* Prepare the per-thread data for the new tracing slots. */
 			Backend_ChangeNumberOfThreads_InInstrumentation (new_num_threads);
-			/* We leave... so, we're no longer in instrumentatin from this point */
-			for (u = get_maximum_NumOfThreads(); u < new_num_threads; u++)
+			/* Start with sampling turned off for the new threads. */
+			for (u = old_num_threads; u < new_num_threads; u++)
 			{
 				Backend_setInSampling (u, FALSE);
 			}
 	
-			/* Reallocate the buffers and trace files */
+			/* Create buffers and trace files for the new threads. */
 			Reallocate_buffers_and_files (new_num_threads);
 	
-			/* Reallocate trace mode */
-			Trace_Mode_reInitialize (get_maximum_NumOfThreads(), new_num_threads);
+			/* Set the starting tracing mode for the new threads. */
+			Trace_Mode_reInitialize (old_num_threads, new_num_threads);
 
 #if defined(HAVE_BURST)
-			/* Realloc burst and statistics modules */
+			/* Make room for the new threads in burst mode and statistics. */
 			xtr_burst_realloc(new_num_threads);
 			xtr_stats_change_nthreads(new_num_threads);
 #endif
 
 #if USE_HARDWARE_COUNTERS
-			/* Reallocate and start reading counters for these threads */
-			HWC_Restart_Counters (get_maximum_NumOfThreads(), new_num_threads);
+			/* Prepare hardware counters for the new threads. */
+			HWC_Restart_Counters (old_num_threads, new_num_threads);
 #endif
 	
-			/* Allocate thread info structure */
-			Extrae_reallocate_thread_info (get_maximum_NumOfThreads(), new_num_threads);
-
-			maximum_NumOfThreads = new_num_threads;
+			/* Add information for the new threads. */
+			Extrae_reallocate_thread_info (old_num_threads, new_num_threads);
 
 #if defined(ENABLE_PEBS_SAMPLING)
 			Extrae_IntelPEBS_resumeSampling(); 
 #endif
 
 		}
+		/* Update the count after the required setup is finished. */
+		__atomic_store_n (&maximum_NumOfThreads, new_num_threads, __ATOMIC_RELEASE);
 	}
-	else if (new_num_threads > get_maximum_NumOfThreads())
-		maximum_NumOfThreads = new_num_threads;
+	pthread_mutex_unlock (&thread_count_mutex);
 
-	return TRUE;
+	return thread_id;
 }
 
 static int GetTraceOptions (void)

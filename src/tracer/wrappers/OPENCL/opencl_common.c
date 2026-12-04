@@ -200,8 +200,7 @@ void Extrae_OpenCL_clCreateCommandQueue (cl_command_queue queue,
 		else
 		{
 			/* Append after all reserved slots, including those kept for OpenMP. */
-			Backend_ChangeNumberOfThreads(Backend_getMaximumOfThreads() + 1);
-			CommandQueues[idx].threadid = Backend_getMaximumOfThreads()-1;
+			CommandQueues[idx].threadid = Backend_IncreaseNumberOfThreads(1);
 
 			/* Set thread name */
 			Extrae_set_thread_name(CommandQueues[idx].threadid, _threadname);
