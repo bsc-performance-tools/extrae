@@ -67,14 +67,12 @@
  * in mixed tracing libraries.
  */
 #if (defined(PTHREAD_SUPPORT) || defined(CUDA_SUPPORT) || defined(OPENCL_SUPPORT))
-# define OMP_CLAUSE_NUM_THREADS_SAVE(var)
 # define OMP_CLAUSE_NUM_THREADS_CHANGE(num_threads)                            \
 	fprintf(stderr, PACKAGE_NAME": The application is explicitly changing the "\
 	    "number of OpenMP threads and you are using a tracing library "        \
 	    "supporting multiple runtimes. This is currently not supported and "   \
 	    "may produce inconsistent results.");
 #else
-# define OMP_CLAUSE_NUM_THREADS_SAVE(var) unsigned var = omp_get_num_threads();
 # define OMP_CLAUSE_NUM_THREADS_CHANGE(num_threads)                            \
 	Backend_ChangeNumberOfThreads(num_threads);
 #endif

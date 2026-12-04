@@ -142,13 +142,8 @@ Trace_mode_switch(void)
 {
 	unsigned i;
 
-	/*
-	 * XXX Should this be Backend_getMaximumOfThreads()? If we decrease the
-	 * number of threads, switch tracing mode and then increase again the the
-	 * number of threads, only the "old" threads will use burst mode, while the
-	 * "new" ones will continue in detail.
-	 */
-	for (i=0; i<Backend_getNumberOfThreads(); i++)
+	/* Update every prepared slot, including threads outside the current team. */
+	for (i = 0; i < Backend_getMaximumOfThreads(); i++)
 	{
 		Extrae_thread_trace_data_t *data = get_thread_trace_data(i);
 		data->pending_trace_mode_change = TRUE;
@@ -185,13 +180,8 @@ void TMODE_setCurrent (unsigned long long burst_threshold)
 
 	if (new_mode == TRACE_MODE_BURST) xtr_burst_init();
 
-	/*
-	 * XXX Should this be Backend_getMaximumOfThreads()? If we decrease the
-	 * number of threads, switch tracing mode and then increase again the the
-	 * number of threads, only the "old" threads will use burst mode, while the
-	 * "new" ones will continue in detail.
-	 */
-	for (int i=0; i<Backend_getNumberOfThreads(); i++)
+	/* Update every prepared slot, including threads outside the current team. */
+	for (int i = 0; i < Backend_getMaximumOfThreads(); i++)
 	{
 		Extrae_thread_trace_data_t *data = get_thread_trace_data(i);
 		data->future_trace_mode = new_mode;

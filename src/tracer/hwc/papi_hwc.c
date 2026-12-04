@@ -399,7 +399,7 @@ int HWCBE_PAPI_Add_Set (int pretended_set, int rank, int ncounters, char **count
 		HWC_sets[num_set].domain = PAPI_DOM_USER;
 	}
 
-	HWCBE_PAPI_Allocate_eventsets_per_thread (num_set, 0, Backend_getNumberOfThreads());
+	HWCBE_PAPI_Allocate_eventsets_per_thread (num_set, 0, Backend_getMaximumOfThreads());
 
 	if (is_topdown_set)
 	{

@@ -178,7 +178,6 @@ void Extrae_OpenMP_init(int me)
 		if (num_of_threads != 0)
 		{
 			Extrae_core_set_maximum_threads( num_of_threads );
-			Extrae_core_set_current_threads( num_of_threads );
 			if (me == 0)
 			{
 				fprintf (stdout, PACKAGE_NAME": OMP_NUM_THREADS set to %d\n", num_of_threads);
@@ -194,7 +193,6 @@ void Extrae_OpenMP_init(int me)
 			}
 			putenv (new_num_omp_threads_clause);
 			Extrae_core_set_maximum_threads( numProcessors );
-			Extrae_core_set_current_threads( numProcessors );
 		}
 	}
 	else
@@ -207,7 +205,6 @@ void Extrae_OpenMP_init(int me)
 		}
 		putenv (new_num_omp_threads_clause);
 		Extrae_core_set_maximum_threads( numProcessors );
-		Extrae_core_set_current_threads( numProcessors );
 	}
 #endif /* STANDALONE */
 }

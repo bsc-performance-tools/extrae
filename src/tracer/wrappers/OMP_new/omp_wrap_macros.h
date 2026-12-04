@@ -194,14 +194,7 @@
                     REAL_SYMBOL_ARGS(REPLACE_ARGS_FN_DATA(symbol ## _OL, &helper, real_symbol_args)),               \
                     CODE_BEFORE_EXIT_PROBE(Backend_Enter_Instrumentation();),                                       \
                     ARGS(exit_probe_args),                                                                          \
-                    CODE_AFTER_EXIT_PROBE(                                                                          \
-                      if (level == 0)                                                                               \
-                      {                                                                                             \
-                        /* When returning from 1st-level parallelism restore active threads */                      \
-                        /* to the previous value of the 'num_threads' clause in this block  */                      \
-                        OMP_CLAUSE_NUM_THREADS_RESTORE();                                                           \
-                      }                                                                                             \
-                    ))
+                    NOOP_AFTER_EXIT_PROBE)
 
 /**
  * GOMP_FORK_START_TRACING_LOGIC
@@ -277,14 +270,7 @@
                     ARGS(real_symbol_args),                                                                           \
                     NOOP_BEFORE_EXIT_PROBE,                                                                           \
                     ARGS(exit_probe_args),                                                                            \
-                    CODE_AFTER_EXIT_PROBE(                                                                            \
-                      if (returning_from_level == 1)                                                                  \
-                      {                                                                                               \
-                        /* When returning from 1st-level parallelism restore active threads */                        \
-                        /* to the previous value of the 'num_threads' clause in this block  */                        \
-                        OMP_CLAUSE_NUM_THREADS_RESTORE();                                                             \
-                      }                                                                                               \
-                    ))
+                    NOOP_AFTER_EXIT_PROBE)
 
 /**
  * GOMP_TEAMS_TRACING_LOGIC

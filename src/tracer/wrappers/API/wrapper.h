@@ -123,7 +123,6 @@ char *Get_ApplName (void);
 char *Get_FinalDir (int task);
 char *Get_TemporalDir (int task);
 
-unsigned Backend_getNumberOfThreads (void);
 unsigned Backend_getMaximumOfThreads (void);
 
 void Backend_Finalize (void);
@@ -308,7 +307,6 @@ typedef struct
 } module_t;
 
 void Extrae_RegisterModule(module_id_t id, void *init_ptr, void *fini_ptr);
-void Extrae_core_set_current_threads(int current_threads);
 void Extrae_core_set_maximum_threads(int maximum_threads);
 
 #endif /* STANDALONE */

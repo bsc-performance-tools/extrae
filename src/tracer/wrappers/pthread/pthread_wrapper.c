@@ -289,14 +289,8 @@ int pthread_create (pthread_t* p1, const pthread_attr_t* p2,
 			child_start_info = (struct pthread_create_info *) xmalloc (sizeof (*child_start_info));
 			child_start_info->arg = p4;
 			child_start_info->routine = p3;
-			child_start_info->pthreadID = Backend_getNumberOfThreads();
-
-			/*
-			 * XXX Should this be Backend_getMaximumOfThreads()? If we
-			 * previously increased the number of threads in another runtime,
-			 * and then decreased them, we will end up with a line with mixed
-			 * semantics (thread&stream).
-			 */
+			/* Append after all reserved slots, including those kept for OpenMP. */
+			child_start_info->pthreadID = Backend_getMaximumOfThreads();
 			Backend_ChangeNumberOfThreads(child_start_info->pthreadID+1);
 
 			child_pthreadID = child_start_info->pthreadID;

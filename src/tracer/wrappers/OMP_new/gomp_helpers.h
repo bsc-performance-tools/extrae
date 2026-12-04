@@ -33,19 +33,15 @@
 /**
  * #pragma omp parallel num_threads(new_num_threads)
  *
- * When the OpenMP clause 'num_threads' is set in a parallel pragma, the number
- * of active threads for the scope of that parallel changes to the value specified
- * by the 'num_threads' clause (e.g. num_threads(16)). After the parallel is over,
- * the number of active threads returns to the former value. The following
- * macros are used to update the registered threads in Extrae.
+ * Prepare tracing slots for the requested team size. Keep those slots after
+ * the parallel region ends so later teams can use them again.
  */
 #define NO_OMP_CLAUSE_NUM_THREADS               0
 
 /**
  * OMP_CLAUSE_NUM_THREADS_CHANGE
  *
- * Saves the current number of threads before a parallel with
- * 'num_threads' clause and registers the new threads in Extrae.
+ * Prepare any missing slots for a parallel with a 'num_threads' clause.
  *
  * @param new_num_threads The number of threads specified by the 'num_threads' clause
  * 
@@ -74,27 +70,12 @@
 #else
 # define OMP_CLAUSE_NUM_THREADS_CHANGE(new_num_threads)           \
 {                                                                 \
-  __GOMP_save_num_threads_clause( Backend_getNumberOfThreads() ); \
   if (new_num_threads != NO_OMP_CLAUSE_NUM_THREADS)               \
   {                                                               \
     Backend_ChangeNumberOfThreads(new_num_threads);               \
   }                                                               \
 }
 #endif /* PTHREAD_SUPPORT || CUDA_SUPPORT || OPENCL_SUPPORT */
-
-/**
- * OMP_CLAUSE_NUM_THREADS_RESTORE
- *
- * Restores the current number of threads to the previous value
- * after a parallel with 'num_threads' clause.
- */
-#define OMP_CLAUSE_NUM_THREADS_RESTORE()                          \
-{                                                                 \
-  Backend_ChangeNumberOfThreads(                                  \
-    __GOMP_retrieve_num_threads_clause()                          \
-  );                                                              \
-}
-
 
 /*
  * Several data helpers to temporarily store the pointers to the real
@@ -142,9 +123,6 @@ typedef struct taskloop_helper_t
 
 void     __GOMP_save_doacross_ncounts (unsigned ncounts);
 unsigned __GOMP_retrieve_doacross_ncounts (void);
-
-void     __GOMP_save_num_threads_clause(unsigned num_threads);
-unsigned __GOMP_retrieve_num_threads_clause();
 
 void *   __GOMP_new_helper (void (*fn)(void *), void *data);
 void     __GOMP_init_helpers (void);

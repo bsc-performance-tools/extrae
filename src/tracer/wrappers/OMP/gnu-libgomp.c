@@ -1315,8 +1315,6 @@ GOMP_parallel_loop_static_start(void (*fn)(void *), void *data, unsigned num_thr
 	    THREAD_LEVEL_VAR, GOMP_parallel_loop_static_start_real, fn, data, num_threads, start, end, incr, chunk_size);
 #endif
 
-	OMP_CLAUSE_NUM_THREADS_SAVE(original_num_threads);
-
 	RECHECK_INIT(GOMP_parallel_loop_static_start_real);
 
 	if (TRACE(GOMP_parallel_loop_static_start_real))
@@ -1343,11 +1341,6 @@ GOMP_parallel_loop_static_start(void (*fn)(void *), void *data, unsigned num_thr
 			Probe_OpenMP_UF_Entry(fn);
 		}
 
-		/*
-		 * Return to the original number of threads only if in a library not
-		 * mixing runtimes.
-		 */
-		OMP_CLAUSE_NUM_THREADS_CHANGE(original_num_threads);
 	}
 	else if (GOMP_parallel_loop_static_start_real != NULL)
 	{
@@ -1378,8 +1371,6 @@ GOMP_parallel_loop_dynamic_start(void (*fn)(void *), void *data, unsigned num_th
 	    THREAD_LEVEL_VAR, GOMP_parallel_loop_dynamic_start_real, fn, data, num_threads, start, end, incr, chunk_size);
 #endif
 
-	OMP_CLAUSE_NUM_THREADS_SAVE(original_num_threads);
-
 	RECHECK_INIT(GOMP_parallel_loop_dynamic_start_real);
 
 	if (TRACE(GOMP_parallel_loop_dynamic_start_real))
@@ -1407,11 +1398,6 @@ GOMP_parallel_loop_dynamic_start(void (*fn)(void *), void *data, unsigned num_th
 			Probe_OpenMP_UF_Entry(fn);
 		}
 
-		/*
-		 * Return to the original number of threads only if in a library not
-		 * mixing runtimes.
-		 */
-		OMP_CLAUSE_NUM_THREADS_CHANGE(original_num_threads);
 	}
 	else if (GOMP_parallel_loop_dynamic_start_real != NULL)
 	{
@@ -1442,8 +1428,6 @@ GOMP_parallel_loop_guided_start(void (*fn)(void *), void *data, unsigned num_thr
 	    THREAD_LEVEL_VAR, GOMP_parallel_loop_guided_start_real, fn, data, num_threads, start, end, incr, chunk_size);
 #endif
 
-	OMP_CLAUSE_NUM_THREADS_SAVE(original_num_threads);
-
 	RECHECK_INIT(GOMP_parallel_loop_guided_start_real);
 
 	if (TRACE(GOMP_parallel_loop_guided_start_real))
@@ -1471,11 +1455,6 @@ GOMP_parallel_loop_guided_start(void (*fn)(void *), void *data, unsigned num_thr
 			Probe_OpenMP_UF_Entry(fn);
 		}
 
-		/*
-		 * Return to the original number of threads only if in a library not
-		 * mixing runtimes.
-		 */
-		OMP_CLAUSE_NUM_THREADS_CHANGE(original_num_threads);
 	}
 	else if (GOMP_parallel_loop_guided_start_real != NULL)
 	{
@@ -1506,8 +1485,6 @@ GOMP_parallel_loop_runtime_start(void (*fn)(void *), void *data, unsigned num_th
 	    THREAD_LEVEL_VAR, GOMP_parallel_loop_runtime_start_real, fn, data, num_threads, start, end, incr);
 #endif
 
-	OMP_CLAUSE_NUM_THREADS_SAVE(original_num_threads);
-
 	RECHECK_INIT(GOMP_parallel_loop_runtime_start_real);
 
 	if (TRACE(GOMP_parallel_loop_runtime_start_real))
@@ -1534,11 +1511,6 @@ GOMP_parallel_loop_runtime_start(void (*fn)(void *), void *data, unsigned num_th
 			Probe_OpenMP_UF_Entry(fn);
 		}
 
-		/*
-		 * Return to the original number of threads only if in a library not
-		 * mixing runtimes.
-		 */
-		OMP_CLAUSE_NUM_THREADS_CHANGE(original_num_threads);
 	}
 	else if (GOMP_parallel_loop_runtime_start_real != NULL)
 	{
@@ -1758,12 +1730,6 @@ GOMP_parallel_end(void)
 		Probe_OpenMP_ParRegion_Exit();
 		Extrae_OpenMP_EmitTaskStatistics();
 
-		/*
-		 * Return to the original number of threads only if in a library not
-		 * mixing runtimes.
-		 */
-		OMP_CLAUSE_NUM_THREADS_SAVE(original_num_threads);
-		OMP_CLAUSE_NUM_THREADS_CHANGE(original_num_threads);
 	}
 	else if (GOMP_parallel_end_real != NULL)
 	{
@@ -2089,8 +2055,6 @@ GOMP_parallel(void (*fn)(void *), void *data, unsigned num_threads, unsigned int
 	    THREAD_LEVEL_VAR, GOMP_parallel_real, fn, data, num_threads, flags);
 #endif
 
-	OMP_CLAUSE_NUM_THREADS_SAVE(original_num_threads);
-
 	RECHECK_INIT(GOMP_parallel_real);
 
 	if (TRACE(GOMP_parallel_real))
@@ -2124,11 +2088,6 @@ GOMP_parallel(void (*fn)(void *), void *data, unsigned num_threads, unsigned int
 		Probe_OpenMP_ParRegion_Exit();
 		Extrae_OpenMP_EmitTaskStatistics();
 
-		/*
-		 * Return to the original number of threads only if in a library not
-		 * mixing runtimes.
-		 */
-		OMP_CLAUSE_NUM_THREADS_CHANGE(original_num_threads);
 	}
 	else if (GOMP_parallel_real != NULL)
 	{
@@ -2158,8 +2117,6 @@ GOMP_parallel_loop_static(void (*fn)(void *), void *data, unsigned num_threads, 
 	    THREAD_LEVEL_VAR, GOMP_parallel_loop_static_real, fn, data, num_threads, start, end, incr, chunk_size, flags);
 #endif
 
-	OMP_CLAUSE_NUM_THREADS_SAVE(original_num_threads);
-
 	RECHECK_INIT(GOMP_parallel_loop_static_real);
 
 	if (TRACE(GOMP_parallel_loop_static_real))
@@ -2178,11 +2135,6 @@ GOMP_parallel_loop_static(void (*fn)(void *), void *data, unsigned num_threads, 
 		Backend_Enter_Instrumentation ();
 		Probe_OpenMP_ParDO_Exit();
 
-		/*
-		 * Return to the original number of threads only if in a library not
-		 * mixing runtimes.
-		 */
-		OMP_CLAUSE_NUM_THREADS_CHANGE(original_num_threads);
 	}
 	else if (GOMP_parallel_loop_static_real != NULL)
 	{
@@ -2213,8 +2165,6 @@ GOMP_parallel_loop_dynamic(void (*fn)(void *), void *data, unsigned num_threads,
 	    THREAD_LEVEL_VAR, GOMP_parallel_loop_dynamic_real, fn, data, num_threads, start, end, incr, chunk_size, flags);
 #endif
 
-	OMP_CLAUSE_NUM_THREADS_SAVE(original_num_threads);
-
 	RECHECK_INIT(GOMP_parallel_loop_dynamic_real);
 
 	if (TRACE(GOMP_parallel_loop_dynamic_real))
@@ -2233,11 +2183,6 @@ GOMP_parallel_loop_dynamic(void (*fn)(void *), void *data, unsigned num_threads,
 		Backend_Enter_Instrumentation ();
 		Probe_OpenMP_ParDO_Exit();
 
-		/*
-		 * Return to the original number of threads only if in a library not
-		 * mixing runtimes.
-		 */
-		OMP_CLAUSE_NUM_THREADS_CHANGE(original_num_threads);
 	}
 	else if (GOMP_parallel_loop_dynamic_real != NULL)
 	{
@@ -2267,8 +2212,6 @@ GOMP_parallel_loop_guided(void (*fn)(void *), void *data, unsigned num_threads, 
 	    THREAD_LEVEL_VAR, GOMP_parallel_loop_guided_real, fn, data, num_threads, start, end, incr, chunk_size, flags);
 #endif
 
-	OMP_CLAUSE_NUM_THREADS_SAVE(original_num_threads);
-
 	RECHECK_INIT(GOMP_parallel_loop_guided_real);
 
 	if (TRACE(GOMP_parallel_loop_guided_real))
@@ -2287,11 +2230,6 @@ GOMP_parallel_loop_guided(void (*fn)(void *), void *data, unsigned num_threads, 
 		Backend_Enter_Instrumentation ();
 		Probe_OpenMP_ParDO_Exit();
 
-		/*
-		 * Return to the original number of threads only if in a library not
-		 * mixing runtimes.
-		 */
-		OMP_CLAUSE_NUM_THREADS_CHANGE(original_num_threads);
 	}
 	else if (GOMP_parallel_loop_guided_real != NULL)
 	{
@@ -2322,8 +2260,6 @@ GOMP_parallel_loop_runtime(void (*fn)(void *), void *data, unsigned num_threads,
 	    THREAD_LEVEL_VAR, GOMP_parallel_loop_runtime_real, fn, data, num_threads, start, end, incr, flags);
 #endif
 
-	OMP_CLAUSE_NUM_THREADS_SAVE(original_num_threads);
-
 	RECHECK_INIT(GOMP_parallel_loop_runtime_real);
 
 	if (TRACE(GOMP_parallel_loop_runtime_real))
@@ -2342,11 +2278,6 @@ GOMP_parallel_loop_runtime(void (*fn)(void *), void *data, unsigned num_threads,
 		Backend_Enter_Instrumentation ();
 		Probe_OpenMP_ParDO_Exit();
 
-		/*
-		 * Return to the original number of threads only if in a library not
-		 * mixing runtimes.
-		 */
-		OMP_CLAUSE_NUM_THREADS_CHANGE(original_num_threads);
 	}
 	else if (GOMP_parallel_loop_runtime_real != NULL)
 	{
@@ -2377,8 +2308,6 @@ GOMP_parallel_sections(void (*fn) (void *), void *data, unsigned num_threads, un
 	    THREAD_LEVEL_VAR, GOMP_parallel_sections_real, fn, data, num_threads, count, flags);
 #endif
 
-	OMP_CLAUSE_NUM_THREADS_SAVE(original_num_threads);
-
 	RECHECK_INIT(GOMP_parallel_sections_real);
 
 	if (TRACE(GOMP_parallel_sections_real))
@@ -2403,11 +2332,6 @@ GOMP_parallel_sections(void (*fn) (void *), void *data, unsigned num_threads, un
 			Probe_OpenMP_UF_Entry(fn);
 		}
 
-		/*
-		 * Return to the original number of threads only if in a library not
-		 * mixing runtimes.
-		 */
-		OMP_CLAUSE_NUM_THREADS_CHANGE(original_num_threads);
 	}
 	else if (GOMP_parallel_sections_real != NULL)
 	{

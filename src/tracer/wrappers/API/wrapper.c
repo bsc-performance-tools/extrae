@@ -337,7 +337,6 @@ unsigned int min_BufferSize = EVT_NUM;
 unsigned int buffer_size = EVT_NUM;
 unsigned file_size = 0;
 
-static unsigned current_NumOfThreads = 1;
 static unsigned maximum_NumOfThreads = 1;
 
 #define TMP_NAME_LENGTH     512
@@ -469,11 +468,6 @@ void EXTRAE_SET_INITIALIZED(int init)
 static unsigned get_maximum_NumOfThreads (void)
 {
 	return maximum_NumOfThreads;
-}
-
-static unsigned get_current_NumOfThreads (void)
-{
-	return current_NumOfThreads;
 }
 
 #if defined(IS_BG_MACHINE)
@@ -1769,8 +1763,8 @@ void
 Backend_preInitialize_modules(int me)
 {
 #if defined(DEBUG)
-	fprintf(stderr, PACKAGE_NAME": DEBUG: THID=%d NumberOfModules=%d current_NumOfThreads=%d"
-	        " maximum_NumOfThreads=%d\n", THREADID, NumberOfModules ,current_NumOfThreads,
+	fprintf(stderr, PACKAGE_NAME": DEBUG: THID=%d NumberOfModules=%d"
+	        " maximum_NumOfThreads=%u\n", THREADID, NumberOfModules,
 	        maximum_NumOfThreads);
 #endif
 
@@ -1850,7 +1844,7 @@ Backend_preInitialize_libraries(int me)
 		// XXX Should be >0 ?
 		if (num_of_threads != 0)
 		{
-			current_NumOfThreads = maximum_NumOfThreads = num_of_threads;
+			maximum_NumOfThreads = num_of_threads;
 
 			if (me == 0)
 			{
@@ -1859,7 +1853,7 @@ Backend_preInitialize_libraries(int me)
 			}
 		} else
 		{
-			current_NumOfThreads = maximum_NumOfThreads = numProcessors;
+			maximum_NumOfThreads = numProcessors;
 
 			if (me == 0)
 			{
@@ -1870,7 +1864,7 @@ Backend_preInitialize_libraries(int me)
 		}
 	} else
 	{
-		current_NumOfThreads = maximum_NumOfThreads = numProcessors;
+		maximum_NumOfThreads = numProcessors;
 
 		if (me == 0)
 		{
@@ -1880,10 +1874,10 @@ Backend_preInitialize_libraries(int me)
 		}
 	}
 #elif defined(SMPSS_SUPPORT) || defined(NANOS_SUPPORT) || defined(UPC_SUPPORT)
-	current_NumOfThreads = maximum_NumOfThreads = Extrae_get_num_threads();
+	maximum_NumOfThreads = Extrae_get_num_threads();
 #else
 	/* If we don't support OpenMP we still have this running thread :) */
-	current_NumOfThreads = maximum_NumOfThreads = Extrae_get_num_threads();
+	maximum_NumOfThreads = Extrae_get_num_threads();
 
 	if (getenv("OMP_NUM_THREADS"))
 	{
@@ -2128,14 +2122,6 @@ Backend_preInitialize(int me, int world_size, const char *config_file, int forke
 }
 
 /******************************************************************************
- * unsigned Backend_getNumberOfThreads (void)
- ******************************************************************************/
-unsigned Backend_getNumberOfThreads (void)
-{
-	return get_current_NumOfThreads();
-}
-
-/******************************************************************************
  * unsigned Backend_getMaximumOfThreads (void)
  ******************************************************************************/
 unsigned Backend_getMaximumOfThreads (void)
@@ -2146,6 +2132,7 @@ unsigned Backend_getMaximumOfThreads (void)
 /******************************************************************************
  * Backend_ChangeNumberOfThreads (unsigned numberofthreads)
  ******************************************************************************/
+/* Grow tracing storage; smaller requests keep the existing slots. */
 int Backend_ChangeNumberOfThreads (unsigned numberofthreads)
 {
 	unsigned new_num_threads = numberofthreads;
@@ -2192,23 +2179,16 @@ int Backend_ChangeNumberOfThreads (unsigned numberofthreads)
 			/* Allocate thread info structure */
 			Extrae_reallocate_thread_info (get_maximum_NumOfThreads(), new_num_threads);
 
-			maximum_NumOfThreads = current_NumOfThreads = new_num_threads;
+			maximum_NumOfThreads = new_num_threads;
 
 #if defined(ENABLE_PEBS_SAMPLING)
 			Extrae_IntelPEBS_resumeSampling(); 
 #endif
 
 		}
-		else if (new_num_threads > 0)
-			current_NumOfThreads = new_num_threads;
 	}
-	else
-	{
-		if (new_num_threads > get_maximum_NumOfThreads())
-			maximum_NumOfThreads = new_num_threads;
-
-		current_NumOfThreads = new_num_threads;
-	}
+	else if (new_num_threads > get_maximum_NumOfThreads())
+		maximum_NumOfThreads = new_num_threads;
 
 	return TRUE;
 }
@@ -2330,7 +2310,7 @@ int Backend_postInitialize (int rank, int world_size, unsigned init_event,
 	{
 		if (rank == 0)
 		{
-			fprintf (stdout, PACKAGE_NAME": Successfully initiated with %d tasks and %d threads\n\n", world_size, Backend_getNumberOfThreads());
+			fprintf (stdout, PACKAGE_NAME": Successfully initiated with %d tasks and %d threads\n\n", world_size, Backend_getMaximumOfThreads());
 		}
 	}
 	else if (mpitrace_on &&
@@ -2339,7 +2319,7 @@ int Backend_postInitialize (int rank, int world_size, unsigned init_event,
 	{
 		if (rank == 0)
 		{
-			fprintf (stdout, PACKAGE_NAME": Successfully initiated with %d tasks and %d threads BUT disabled by EXTRAE_CONTROL_FILE\n\n", world_size, Backend_getNumberOfThreads());
+			fprintf (stdout, PACKAGE_NAME": Successfully initiated with %d tasks and %d threads BUT disabled by EXTRAE_CONTROL_FILE\n\n", world_size, Backend_getMaximumOfThreads());
 		}
 
 		/* Just disable the tracing until the control file is created */
@@ -2353,7 +2333,7 @@ int Backend_postInitialize (int rank, int world_size, unsigned init_event,
 	{
 		if (rank == 0)
 		{
-			fprintf (stdout, PACKAGE_NAME": Successfully initiated with %d tasks and %d threads BUT disabled by EXTRAE_CONTROL_GLOPS\n\n", world_size, Backend_getNumberOfThreads());
+			fprintf (stdout, PACKAGE_NAME": Successfully initiated with %d tasks and %d threads BUT disabled by EXTRAE_CONTROL_GLOPS\n\n", world_size, Backend_getMaximumOfThreads());
 		}
 
 		Extrae_shutdown_Wrapper();
@@ -3296,11 +3276,6 @@ unsigned long long getApplBeginTime()
 }
 
 #if defined(STANDALONE)
-void Extrae_core_set_current_threads(int current_threads)
-{
-  current_NumOfThreads = current_threads;
-}
-
 void Extrae_core_set_maximum_threads(int maximum_threads)
 {
   maximum_NumOfThreads = maximum_threads;

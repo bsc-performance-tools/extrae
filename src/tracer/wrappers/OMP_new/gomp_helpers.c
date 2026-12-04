@@ -147,43 +147,6 @@ unsigned __GOMP_retrieve_doacross_ncounts()
 
 
 /******************************************************************************\
- *                          NUM_THREADS CLAUSE HELPER                         *
- ******************************************************************************
- * Parallel pragmas may include a 'num_threads' clause that change the number *
- * of threads inside that particular parallel block. We need to update the    *  
- * registered threads in Extrae to allocate new tracing buffers in case the   *
- * number of threads grow, and return to the previous number after leaving    *
- * the parallel.                                                              *
-\******************************************************************************/
-
-/**
- * __GOMP_num_threads_clause
- *
- * Saves in TLS the current number of threads before a parallel with 'num_threads' 
- * clause. Since we are not capturing trace data from nested threads other than 
- * the master, there's no need for this to be an array indexed by nesting level 
- * (like doacross helper) or anything more sophisticated. A global TLS variable 
- * allows to save/restore data for the 1st level parallelism, which is enough 
- * for now. This needs to be extended if we want to capture nested threads:
- * currrently this is resilient to this case by checking we are in level 0
- * in order to interact with this variable.
- */
-static __thread int __GOMP_num_threads_clause = 0;
-
-
-void __GOMP_save_num_threads_clause(unsigned num_threads)
-{
-	__GOMP_num_threads_clause = num_threads;
-}
-
-
-unsigned __GOMP_retrieve_num_threads_clause()
-{
-	return __GOMP_num_threads_clause;
-}
-
-
-/******************************************************************************\
  *                   SPLIT PARALLEL START/END (GCC 4) HELPER                  * 
  ******************************************************************************
  * The instrumentation of the old GOMP_parallel_*_start() functions from GCC4 *

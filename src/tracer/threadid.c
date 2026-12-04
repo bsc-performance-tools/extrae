@@ -114,7 +114,7 @@ unsigned Extrae_get_num_threads (void)
 #elif defined(SMPSS_SUPPORT)
 	return css_get_max_threads();
 #elif defined(PTHREAD_SUPPORT)
-	return Backend_getNumberOfThreads();
+	return Backend_getMaximumOfThreads();
 #elif defined(UPC_SUPPORT)
 	return GetNumUPCthreads();
 #else
