@@ -35,6 +35,12 @@ enum stats_group
 };
 
 /**
+ * Value for the 'num_metrics' argument of 'xtr_stats_set_metrics_to_report'
+ * that selects every statistic of a runtime group.
+ */
+#define ENABLE_ALL_METRICS -1
+
+/**
  * Base statistics structure.
  * 
  * This structure must be the first field in any runtime-specific
@@ -56,7 +62,10 @@ typedef struct xtr_stats
 /**
  * Used to create a table with all the statistics ids of a runtime and their descriptions
  */
-typedef struct stats_info{
-  int id;
-  char *description;
-}stats_info_t;
+typedef struct stats_info
+{
+	int id;
+	char *name;          // Identifier used to select the statistic from the XML
+	char *description;   // Label written to the PCF
+	int report_enabled;  // TRUE if the statistic is emitted into the trace
+} stats_info_t;

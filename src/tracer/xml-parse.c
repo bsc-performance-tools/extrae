@@ -112,6 +112,10 @@ static char UNUSED rcsid[] = "$Id$";
 # include "openacc_wrapper.h"
 #endif
 #include "malloc_probe.h"
+#include "stats_types.h"
+#if defined(HAVE_BURST)
+# include "stats_module.h"
+#endif
 
 /* Some global (but local in the module) variables */
 static char *temporal_d = NULL, *final_d = NULL;
@@ -214,13 +218,96 @@ static xmlChar* xmlGetProp_env (int rank, xmlNodePtr node, xmlChar *attribute)
 		return NULL;	
 }
 
+#if defined(MPI_SUPPORT) || defined(OMP_SUPPORT) || defined(SMPSS_SUPPORT) || defined(NEW_OMP_SUPPORT)
+/*
+ * Configure the runtime statistics of a 'group' <mpi> or <openmp>:
+ * <runtime-statistics enabled="yes|no">NAME[,NAME...]</runtime-statistics>
+ * The body is a comma-separated list of statistic names (case-insensitive).
+ * An empty body selects every statistic.
+ */
+static void Parse_XML_RuntimeStatistics (int rank, xmlDocPtr xmldoc, xmlNodePtr current_tag, enum stats_group group)
+{
+	const xmlChar *parent_name = current_tag->parent->name;
+#if defined(HAVE_BURST)
+	int burst_type = (group == MPI_STATS_GROUP) ? TM_BURST_MPI_STATISTICS : TM_BURST_OMP_STATISTICS;
+	xmlChar *enabled = xmlGetProp_env (rank, current_tag, TRACE_ENABLED);
+
+	if (enabled == NULL || !xmlStrcasecmp (enabled, xmlYES))
+	{
+		char *metrics = (char *) xmlNodeListGetString_env (rank, xmldoc, current_tag->xmlChildrenNode, 1);
+		char **tokens = NULL;
+		int ntokens = __Extrae_Utils_explode (metrics, ",", &tokens);
+		int num_requested_metrics = 0;
+		int nselected = 0;
+
+		/*
+		 * Count how many metric names the user actually wrote in the tag body.
+		 * __Extrae_Utils_explode trims each token, so there could be
+		 * empty strings that must not count.
+		 */
+		for (int i = 0; i < ntokens; ++i)
+		{
+			if (tokens[i] != NULL && tokens[i][0] != '\0')
+			{
+				++num_requested_metrics;
+			}
+		}
+
+		// If no name is left (empty or whitespace-only body), every statistic of the runtime is reported.
+		nselected = xtr_stats_set_metrics_to_report (tokens, (num_requested_metrics == 0) ? ENABLE_ALL_METRICS : ntokens, group);
+
+		if (nselected < 0)
+		{
+			mfprintf (stderr, PACKAGE_NAME": Warning! <%s> tag at <%s> level will be ignored. This library does not support %s statistics.\n",
+			    TRACE_RUNTIME_STATISTICS, parent_name, parent_name);
+			TMODE_setBurstStatistics (burst_type, FALSE);
+		}
+		else if (nselected == 0)
+		{
+			mfprintf (stderr, PACKAGE_NAME": Warning! No known statistic listed in <%s> at <%s> level. These statistics will be disabled.\n",
+			    TRACE_RUNTIME_STATISTICS, parent_name);
+			TMODE_setBurstStatistics (burst_type, FALSE);
+		}
+		else
+		{
+			if (num_requested_metrics == 0)
+			{
+				mfprintf (stdout, PACKAGE_NAME": Reporting all <%s> runtime statistics.\n", parent_name);
+			}
+			else
+			{
+				mfprintf (stdout, PACKAGE_NAME": Reporting %d <%s> runtime statistics.\n", nselected, parent_name);
+			}
+			TMODE_setBurstStatistics (burst_type, TRUE);
+		}
+
+		for (int i = 0; i < ntokens; ++i)
+		{
+			xfree (tokens[i]);
+		}
+		xfree (tokens);
+		XML_FREE(metrics);
+	}
+	else
+	{
+		TMODE_setBurstStatistics (burst_type, FALSE);
+	}
+
+	XML_FREE(enabled);
+#else
+	UNREFERENCED_PARAMETER(xmldoc);
+	UNREFERENCED_PARAMETER(group);
+	mfprintf (stdout, PACKAGE_NAME": <%s> tag at <%s> level will be ignored. This library does not support burst mode.\n",
+	    TRACE_RUNTIME_STATISTICS, parent_name);
+#endif
+}
+#endif
+
 #if defined(MPI_SUPPORT)
 /* Configure MPI related parameters */
 static void Parse_XML_MPI (int rank, xmlDocPtr xmldoc, xmlNodePtr current_tag)
 {
 	xmlNodePtr tag;
-
-	UNREFERENCED_PARAMETER(xmldoc);
 
 	/* Parse all TAGs, and annotate them to use them later */
 	tag = current_tag->xmlChildrenNode;
@@ -254,6 +341,11 @@ static void Parse_XML_MPI (int rank, xmlDocPtr xmldoc, xmlNodePtr current_tag)
 			          (capture_mpi_comm_calls ? "All" : "Some"),
 			          (capture_mpi_comm_calls ? "traced" : "excluded")); 
 			XML_FREE(enabled);
+		}
+		/* Which MPI statistics shall be reported? */
+		else if (!xmlStrcasecmp (tag->name, TRACE_RUNTIME_STATISTICS))
+		{
+			Parse_XML_RuntimeStatistics (rank, xmldoc, tag, MPI_STATS_GROUP);
 		}
 		else
 		{
@@ -502,8 +594,6 @@ static void Parse_XML_Bursts (int rank, xmlNodePtr current_tag)
 {
 	xmlChar *threshold = xmlGetProp_env (rank, current_tag, TRACE_THRESHOLD);
 	xmlChar *omp_summarization = xmlGetProp_env (rank, current_tag, TRACE_OMP_SUMMARIZATION);
-	xmlChar *omp_statistics = xmlGetProp_env (rank, current_tag, TRACE_OMP_STATISTICS);
-	xmlChar *mpi_statistics = xmlGetProp_env (rank, current_tag, TRACE_MPI_STATISTICS);
 
 	if(threshold != NULL )
 	{
@@ -517,24 +607,19 @@ static void Parse_XML_Bursts (int rank, xmlNodePtr current_tag)
 		TMODE_setBurstOMPSummarization ( !xmlStrcasecmp (omp_summarization, xmlYES) );
 	}
 
-	if(omp_statistics != NULL )
+	/* Report attributes we do not handle (e.g. the removed mpi-statistics and omp-statistics) */
+	for (xmlAttrPtr attr = current_tag->properties; attr != NULL; attr = attr->next)
 	{
-		TMODE_setBurstStatistics ( TM_BURST_OMP_STATISTICS, !xmlStrcasecmp (omp_statistics, xmlYES) );
-	}
-
-	if(mpi_statistics != NULL )
-	{
-#if defined(MPI_SUPPORT)
-		TMODE_setBurstStatistics ( TM_BURST_MPI_STATISTICS, !xmlStrcasecmp (mpi_statistics, xmlYES) );
-#else
-		mfprintf (stderr, PACKAGE_NAME": <%s> tag at <%s> level will be ignored. This library does not support MPI.\n",TRACE_MPI_STATISTICS, TRACE_BURSTS);
-#endif
+		if (xmlStrcasecmp (attr->name, TRACE_ENABLED) &&
+		    xmlStrcasecmp (attr->name, TRACE_THRESHOLD) &&
+		    xmlStrcasecmp (attr->name, TRACE_OMP_SUMMARIZATION))
+		{
+			mfprintf (stderr, PACKAGE_NAME": XML unknown attribute '%s' at <%s> level\n", attr->name, current_tag->name);
+		}
 	}
 
 	XML_FREE(threshold);
 	XML_FREE(omp_summarization);
-	XML_FREE(omp_statistics);
-	XML_FREE(mpi_statistics);
 }
 
 
@@ -875,7 +960,6 @@ static void Parse_XML_PEBS_Sampling (int rank, xmlDocPtr xmldoc, xmlNodePtr curr
 static void Parse_XML_OMP (int rank, xmlDocPtr xmldoc, xmlNodePtr current_tag)
 {
 	xmlNodePtr tag;
-	UNREFERENCED_PARAMETER(xmldoc);
 
 	/* Parse all TAGs, and annotate them to use them later */
 	tag = current_tag->xmlChildrenNode;
@@ -916,6 +1000,11 @@ static void Parse_XML_OMP (int rank, xmlDocPtr xmldoc, xmlNodePtr current_tag)
 #endif
 			XML_FREE(enabled);
 		}
+		/* Which OpenMP statistics shall be reported? */
+		else if (!xmlStrcasecmp (tag->name, TRACE_RUNTIME_STATISTICS))
+		{
+			Parse_XML_RuntimeStatistics (rank, xmldoc, tag, OMP_STATS_GROUP);
+		}
 		else
 		{
 			mfprintf (stderr, PACKAGE_NAME": XML unknown tag '%s' at <OpenMP> level\n", tag->name);
@@ -931,7 +1020,6 @@ static void Parse_XML_OMP (int rank, xmlDocPtr xmldoc, xmlNodePtr current_tag)
 static void Parse_XML_OMP (int rank, xmlDocPtr xmldoc, xmlNodePtr current_tag)
 {
 	xmlNodePtr tag;
-	UNREFERENCED_PARAMETER(xmldoc);
 
 	/* Parse all TAGs, and annotate them to use them later */
 	tag = current_tag->xmlChildrenNode;
@@ -984,6 +1072,11 @@ static void Parse_XML_OMP (int rank, xmlDocPtr xmldoc, xmlNodePtr current_tag)
 			tracejant_hwc_omp = FALSE;
 #endif
 			XML_FREE(enabled);
+		}
+		/* Which OpenMP statistics shall be reported? */
+		else if (!xmlStrcasecmp (tag->name, TRACE_RUNTIME_STATISTICS))
+		{
+			Parse_XML_RuntimeStatistics (rank, xmldoc, tag, OMP_STATS_GROUP);
 		}
 		else
 		{

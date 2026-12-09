@@ -41,8 +41,8 @@ int Starting_Trace_Mode = TRACE_MODE_DETAIL;
 
 /* Bursts mode specific configuration variables */
 unsigned long long BurstMode_Threshold = 10000000; /* 10ms */
-int BurstMode_MPI_Stats = DISABLED;
-int BurstMode_OMP_Stats = DISABLED;
+int Tracing_MPI_Statistics = DISABLED;
+int Tracing_OMP_Statistics = DISABLED;
 int BurstMode_OMP_Summarization = DISABLED;
 
 static int is_ValidMode (int mode)
@@ -96,8 +96,8 @@ int Trace_Mode_Initialize (int num_threads)
 			case TRACE_MODE_BURST:
 				fprintf(stdout, "CPU Bursts.\n");
 				fprintf(stdout, PACKAGE_NAME": Minimum burst threshold is %llu ns.\n", BurstMode_Threshold);
-				fprintf(stdout, PACKAGE_NAME": MPI statistics are %s.\n", (BurstMode_MPI_Stats ? "enabled" : "disabled"));
-				fprintf(stdout, PACKAGE_NAME": OpenMP statistics are %s.\n", (BurstMode_OMP_Stats ? "enabled" : "disabled"));
+				fprintf(stdout, PACKAGE_NAME": MPI statistics are %s.\n", (Tracing_MPI_Statistics ? "enabled" : "disabled"));
+				fprintf(stdout, PACKAGE_NAME": OpenMP statistics are %s.\n", (Tracing_OMP_Statistics ? "enabled" : "disabled"));
 				fprintf(stdout, PACKAGE_NAME": OpenMP summarization is %s.\n", (BurstMode_OMP_Summarization ? "enabled" : "disabled"));
 				break;
 			default:
@@ -217,13 +217,13 @@ void TMODE_setBurstStatistics (int type, int status)
 	switch (type)
 	{
 	case TM_BURST_OMP_STATISTICS:
-		BurstMode_OMP_Stats = status;
+		Tracing_OMP_Statistics = status;
 		if (TASKID == 0 )
 			fprintf(stdout, PACKAGE_NAME": Tracing OMP runtime statistics \n");
 		break;
 
 	case TM_BURST_MPI_STATISTICS:
-		BurstMode_MPI_Stats = status;
+		Tracing_MPI_Statistics = status;
 		if (TASKID == 0 )
 			fprintf(stdout, PACKAGE_NAME": Tracing mpi runtime statistics \n");
 		break;

@@ -7,6 +7,7 @@
 >
   <mpi enabled="yes">
     <counters enabled="yes" />
+    <runtime-statistics enabled="no" />
   </mpi>
 
   <pthread enabled="yes">
@@ -17,6 +18,7 @@
   <openmp enabled="yes">
     <locks enabled="no" />
     <counters enabled="yes" />
+    <runtime-statistics enabled="no" />
   </openmp>
 
   <callers enabled="yes">
@@ -81,7 +83,7 @@
     <flush-sampling-buffer-at-instrumentation-point enabled="yes" />
   </others>
 
-  <burst enabled="no" threshold="500u" mpi-statistics="yes" omp-statistics="yes" omp-summarization="no" />
+  <burst enabled="no" threshold="500u" omp-summarization="no" />
 
 
   <sampling enabled="no" type="default" period="50m" variability="10m"/>

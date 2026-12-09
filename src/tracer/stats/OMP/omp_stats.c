@@ -44,23 +44,34 @@
 #endif
 
 /**
- * Description table for OpenMP satistics
+ * Description table for OpenMP satistics, indexed by statistic id.
  * The address of this table will be returned when requesting 'xtr_stats_OMP_get_types_and_descriptions'
+ * 'name' is the identifier accepted in <openmp><runtime-statistics> and
+ * 'report_enabled' defaults to TRUE so that every statistic is emitted unless
+ * the XML selects a subset (see 'xtr_stats_set_metrics_to_report').
  */
 static stats_info_t OMP_stats_info[] = {
-  {OMP_BURST_STATS_TIME_IN_RUNNING,  "Elapsed time in useful inside parallel regions"},
-  {OMP_BURST_STATS_TIME_IN_SYNC,     "Elapsed time in OpenMP synchronization"},
-  {OMP_BURST_STATS_TIME_IN_OVERHEAD, "Elapsed time in OpenMP runtime overhead"},
-  {OMP_BURST_STATS_RUNNING_COUNT,    "Number of useful bursts inside parallel regions"},
-  {OMP_BURST_STATS_SYNC_COUNT,       "Number of OpenMP synchronization regions"},
-  {OMP_BURST_STATS_OVERHEAD_COUNT,   "Number of OpenMP overhead regions"},
-  {-1, NULL}
+	[OMP_BURST_STATS_TIME_IN_RUNNING] = { OMP_BURST_STATS_TIME_IN_RUNNING, "TIME_IN_RUNNING", "Elapsed time in useful inside parallel regions", TRUE },
+	[OMP_BURST_STATS_TIME_IN_SYNC] = { OMP_BURST_STATS_TIME_IN_SYNC, "TIME_IN_SYNC", "Elapsed time in OpenMP synchronization", TRUE },
+	[OMP_BURST_STATS_TIME_IN_OVERHEAD] = { OMP_BURST_STATS_TIME_IN_OVERHEAD, "TIME_IN_OVERHEAD", "Elapsed time in OpenMP runtime overhead", TRUE },
+	[OMP_BURST_STATS_RUNNING_COUNT] = { OMP_BURST_STATS_RUNNING_COUNT, "RUNNING_COUNT", "Number of useful bursts inside parallel regions", TRUE },
+	[OMP_BURST_STATS_SYNC_COUNT] = { OMP_BURST_STATS_SYNC_COUNT, "SYNC_COUNT", "Number of OpenMP synchronization regions", TRUE },
+	[OMP_BURST_STATS_OVERHEAD_COUNT] = { OMP_BURST_STATS_OVERHEAD_COUNT, "OVERHEAD_COUNT", "Number of OpenMP overhead regions", TRUE },
+	[OMP_BURST_STATS_COUNT] = { -1, NULL, NULL, FALSE }
 };
 
 xtr_OpenMP_stats_t * OpenMP_stats = NULL;
 
 xtr_OpenMP_stats_t * xtr_omp_stats_new( int iscopy );
 stats_omp_thread_data_t *xtr_get_omp_stats_data( xtr_OpenMP_stats_t * omp_stats , unsigned int threadid);
+
+/**
+ * @brief Returns whether the statistic 'id' has been selected to be emitted.
+ */
+static inline int omp_stats_is_reported(int id)
+{
+	return OMP_stats_info[id].report_enabled;
+}
 
 /**
  * @brief Initializes OpenMP statistics.
@@ -372,27 +383,27 @@ unsigned int xtr_stats_OMP_get_positive_values(unsigned int threadid, xtr_stats_
     stats_omp_thread_data_t *thread_data = xtr_get_omp_stats_data((xtr_OpenMP_stats_t *)omp_stats, threadid);
     if (thread_data != NULL)
     {
-      if ((out_values[nevents] = thread_data->elapsed_time[RUNNING]) > 0)
+      if (omp_stats_is_reported(OMP_BURST_STATS_TIME_IN_RUNNING) && (out_values[nevents] = thread_data->elapsed_time[RUNNING]) > 0)
       {
         out_statistic_type[nevents++] = OMP_BURST_STATS_TIME_IN_RUNNING;
       }
-      if ((out_values[nevents] = thread_data->elapsed_time[SYNCHRONIZATION]) > 0)
+      if (omp_stats_is_reported(OMP_BURST_STATS_TIME_IN_SYNC) && (out_values[nevents] = thread_data->elapsed_time[SYNCHRONIZATION]) > 0)
       {
         out_statistic_type[nevents++] = OMP_BURST_STATS_TIME_IN_SYNC;
       }
-      if ((out_values[nevents] = thread_data->elapsed_time[OVERHEAD]) > 0)
+      if (omp_stats_is_reported(OMP_BURST_STATS_TIME_IN_OVERHEAD) && (out_values[nevents] = thread_data->elapsed_time[OVERHEAD]) > 0)
       {
         out_statistic_type[nevents++] = OMP_BURST_STATS_TIME_IN_OVERHEAD;
       }
-      if ((out_values[nevents] = thread_data->count[RUNNING]) > 0)
+      if (omp_stats_is_reported(OMP_BURST_STATS_RUNNING_COUNT) && (out_values[nevents] = thread_data->count[RUNNING]) > 0)
       {
         out_statistic_type[nevents++] = OMP_BURST_STATS_RUNNING_COUNT;
       }
-      if ((out_values[nevents] = thread_data->count[SYNCHRONIZATION]) > 0)
+      if (omp_stats_is_reported(OMP_BURST_STATS_SYNC_COUNT) && (out_values[nevents] = thread_data->count[SYNCHRONIZATION]) > 0)
       {
         out_statistic_type[nevents++] = OMP_BURST_STATS_SYNC_COUNT;
       }
-      if ((out_values[nevents] = thread_data->count[OVERHEAD]) > 0)
+      if (omp_stats_is_reported(OMP_BURST_STATS_OVERHEAD_COUNT) && (out_values[nevents] = thread_data->count[OVERHEAD]) > 0)
       {
         out_statistic_type[nevents++] = OMP_BURST_STATS_OVERHEAD_COUNT;
       }

@@ -18,6 +18,16 @@
     <counters enabled="yes" />
     <!-- Capture all MPI_Comm_* calls? -->
     <comm-calls enabled="yes" />
+    <!-- Statistics reported in burst mode: comma-separated list of names
+         (case-insensitive); an empty list reports all of them. Available:
+         P2P_COUNT, P2P_BYTES_SENT, P2P_BYTES_RECV, P2P_INCOMING_COUNT,
+         P2P_OUTGOING_COUNT, P2P_INCOMING_PARTNERS_COUNT,
+         P2P_OUTGOING_PARTNERS_COUNT, COLLECTIVE_COUNT, COLLECTIVE_BYTES_SENT,
+         COLLECTIVE_BYTES_RECV, COLLECTIVE_WORLD_COUNT,
+         COLLECTIVE_WORLD_BYTES_SENT, COLLECTIVE_WORLD_BYTES_RECV, OTHER_COUNT,
+         TIME_IN_MPI, TIME_IN_P2P, TIME_IN_COLLECTIVE, TIME_IN_COLLECTIVE_WORLD,
+         TIME_IN_OTHER -->
+    <runtime-statistics enabled="no">TIME_IN_P2P,TIME_IN_COLLECTIVE,TIME_IN_OTHER,TIME_IN_MPI</runtime-statistics>
   </mpi>
 
   <!-- Emit information of the callstack -->
@@ -38,6 +48,11 @@
     <taskloop enabled="no" />
     <!-- Gather counters in the OpenMP routines? -->
     <counters enabled="yes" />
+    <!-- Statistics reported in burst mode: comma-separated list of names
+         (case-insensitive); an empty list reports all of them. Available:
+         TIME_IN_RUNNING, TIME_IN_SYNC, TIME_IN_OVERHEAD, RUNNING_COUNT,
+         SYNC_COUNT, OVERHEAD_COUNT -->
+    <runtime-statistics enabled="no" />
   </openmp>
 
   <!-- Configuration of some pthread dependant values -->
@@ -166,9 +181,8 @@
   </others>
 
   <!-- Burst mode filters all tracing activity leaving only significant computations(ones that last longer than the defined threshold).  -->
-  <!-- [mpi|omp]-statistics: reports the runtime activity as statistics. -->
   <!--  omp-summarization: Consider parallel regions as burst. And reporst statistics at entry and exit points -->
-  <burst enabled="no" threshold="500u" mpi-statistics="yes" omp-statistics="yes" omp-summarization="no" />  <burst enabled="no" threshold="500u" mpi-statistics="yes" omp-statistics="yes" omp-summarization="no" />
+  <burst enabled="no" threshold="500u" omp-summarization="no" />
 
 
   <!-- Enable sampling capabilities using system clock.

@@ -46,6 +46,8 @@ int xtr_stats_get_category(xtr_stats_t *stats_obj);
 
 void xtr_stats_get_values(int threadid, xtr_stats_t **stats_obj, int out_num[], INT32 out_ids[][STATS_SIZE_PER_GROUP], UINT64 out_values[][STATS_SIZE_PER_GROUP]);
 
+int xtr_stats_set_metrics_to_report(char **metrics_to_report, int num_metrics, enum stats_group group);
+
 stats_info_t **xtr_stats_get_description_table(void);
 
 void xtr_stats_subtract (int threadid, xtr_stats_t **minuend, xtr_stats_t **subtrahend, xtr_stats_t **destination );

@@ -46,27 +46,33 @@
 
 
 
+/**
+ * Description table for MPI statistics, indexed by statistic id.
+ * 'name' is the identifier accepted in <mpi><runtime-statistics> and
+ * 'report_enabled' defaults to TRUE so that every statistic is emitted unless
+ * the XML selects a subset (see 'xtr_stats_set_metrics_to_report').
+ */
 static stats_info_t MPI_stats_info[] = {
-  { MPI_BURST_STATS_P2P_COUNT,                   "Number of P2P MPI calls" },
-  { MPI_BURST_STATS_P2P_BYTES_SENT,              "Bytes sent in P2P MPI calls" },
-  { MPI_BURST_STATS_P2P_BYTES_RECV,              "Bytes received in P2P MPI calls" },
-  { MPI_BURST_STATS_P2P_INCOMING_COUNT,          "Number of incoming P2P MPI calls" },
-  { MPI_BURST_STATS_P2P_OUTGOING_COUNT,          "Number of outgoing P2P MPI calls" },
-  { MPI_BURST_STATS_P2P_INCOMING_PARTNERS_COUNT, "Number of partners in incoming communications" },
-  { MPI_BURST_STATS_P2P_OUTGOING_PARTNERS_COUNT, "Number of partners in outgoing communications" },
-  { MPI_BURST_STATS_COLLECTIVE_COUNT,            "Number of Collective MPI calls" },
-  { MPI_BURST_STATS_COLLECTIVE_BYTES_SENT,       "Bytes sent in Collective MPI calls" },
-  { MPI_BURST_STATS_COLLECTIVE_BYTES_RECV,       "Bytes received in Collective MPI calls" },
-  { MPI_BURST_STATS_COLLECTIVE_WORLD_COUNT,      "Number of Collective World MPI calls" },
-  { MPI_BURST_STATS_COLLECTIVE_WORLD_BYTES_SENT, "Bytes sent in Collective World calls" },
-  { MPI_BURST_STATS_COLLECTIVE_WORLD_BYTES_RECV, "Bytes received in Collective World calls" },
-  { MPI_BURST_STATS_OTHER_COUNT,                 "Number of Other MPI calls" },
-  { MPI_BURST_STATS_TIME_IN_MPI,                 "Elapsed time in MPI" },
-  { MPI_BURST_STATS_TIME_IN_P2P,                 "Elapsed time in P2P MPI calls" },
-  { MPI_BURST_STATS_TIME_IN_COLLECTIVE,          "Elapsed time in Collective MPI calls" },
-  { MPI_BURST_STATS_TIME_IN_COLLECTIVE_WORLD,    "Elapsed time in Collective World calls" },
-  { MPI_BURST_STATS_TIME_IN_OTHER,               "Elapsed time in Other MPI calls" },
-  { -1, NULL }
+	[MPI_BURST_STATS_P2P_COUNT] = { MPI_BURST_STATS_P2P_COUNT, "P2P_COUNT", "Number of P2P MPI calls", TRUE },
+	[MPI_BURST_STATS_P2P_BYTES_SENT] = { MPI_BURST_STATS_P2P_BYTES_SENT, "P2P_BYTES_SENT", "Bytes sent in P2P MPI calls", TRUE },
+	[MPI_BURST_STATS_P2P_BYTES_RECV] = { MPI_BURST_STATS_P2P_BYTES_RECV, "P2P_BYTES_RECV", "Bytes received in P2P MPI calls", TRUE },
+	[MPI_BURST_STATS_P2P_INCOMING_COUNT] = { MPI_BURST_STATS_P2P_INCOMING_COUNT, "P2P_INCOMING_COUNT", "Number of incoming P2P MPI calls", TRUE },
+	[MPI_BURST_STATS_P2P_OUTGOING_COUNT] = { MPI_BURST_STATS_P2P_OUTGOING_COUNT, "P2P_OUTGOING_COUNT", "Number of outgoing P2P MPI calls", TRUE },
+	[MPI_BURST_STATS_P2P_INCOMING_PARTNERS_COUNT] = { MPI_BURST_STATS_P2P_INCOMING_PARTNERS_COUNT, "P2P_INCOMING_PARTNERS_COUNT", "Number of partners in incoming communications", TRUE },
+	[MPI_BURST_STATS_P2P_OUTGOING_PARTNERS_COUNT] = { MPI_BURST_STATS_P2P_OUTGOING_PARTNERS_COUNT, "P2P_OUTGOING_PARTNERS_COUNT", "Number of partners in outgoing communications", TRUE },
+	[MPI_BURST_STATS_COLLECTIVE_COUNT] = { MPI_BURST_STATS_COLLECTIVE_COUNT, "COLLECTIVE_COUNT", "Number of Collective MPI calls", TRUE },
+	[MPI_BURST_STATS_COLLECTIVE_BYTES_SENT] = { MPI_BURST_STATS_COLLECTIVE_BYTES_SENT, "COLLECTIVE_BYTES_SENT", "Bytes sent in Collective MPI calls", TRUE },
+	[MPI_BURST_STATS_COLLECTIVE_BYTES_RECV] = { MPI_BURST_STATS_COLLECTIVE_BYTES_RECV, "COLLECTIVE_BYTES_RECV", "Bytes received in Collective MPI calls", TRUE },
+	[MPI_BURST_STATS_COLLECTIVE_WORLD_COUNT] = { MPI_BURST_STATS_COLLECTIVE_WORLD_COUNT, "COLLECTIVE_WORLD_COUNT", "Number of Collective World MPI calls", TRUE },
+	[MPI_BURST_STATS_COLLECTIVE_WORLD_BYTES_SENT] = { MPI_BURST_STATS_COLLECTIVE_WORLD_BYTES_SENT, "COLLECTIVE_WORLD_BYTES_SENT", "Bytes sent in Collective World calls", TRUE },
+	[MPI_BURST_STATS_COLLECTIVE_WORLD_BYTES_RECV] = { MPI_BURST_STATS_COLLECTIVE_WORLD_BYTES_RECV, "COLLECTIVE_WORLD_BYTES_RECV", "Bytes received in Collective World calls", TRUE },
+	[MPI_BURST_STATS_OTHER_COUNT] = { MPI_BURST_STATS_OTHER_COUNT, "OTHER_COUNT", "Number of Other MPI calls", TRUE },
+	[MPI_BURST_STATS_TIME_IN_MPI] = { MPI_BURST_STATS_TIME_IN_MPI, "TIME_IN_MPI", "Elapsed time in MPI", TRUE },
+	[MPI_BURST_STATS_TIME_IN_P2P] = { MPI_BURST_STATS_TIME_IN_P2P, "TIME_IN_P2P", "Elapsed time in P2P MPI calls", TRUE },
+	[MPI_BURST_STATS_TIME_IN_COLLECTIVE] = { MPI_BURST_STATS_TIME_IN_COLLECTIVE, "TIME_IN_COLLECTIVE", "Elapsed time in Collective MPI calls", TRUE },
+	[MPI_BURST_STATS_TIME_IN_COLLECTIVE_WORLD] = { MPI_BURST_STATS_TIME_IN_COLLECTIVE_WORLD, "TIME_IN_COLLECTIVE_WORLD", "Elapsed time in Collective World calls", TRUE },
+	[MPI_BURST_STATS_TIME_IN_OTHER] = { MPI_BURST_STATS_TIME_IN_OTHER, "TIME_IN_OTHER", "Elapsed time in Other MPI calls", TRUE },
+	[MPI_BURST_STATS_COUNT] = { -1, NULL, NULL, FALSE }
 };
 
 xtr_MPI_stats_t * MPI_stats = NULL;
@@ -74,6 +80,14 @@ xtr_MPI_stats_t * MPI_stats = NULL;
 xtr_MPI_stats_t * xtr_mpi_stats_new();
 stats_mpi_thread_data_t *xtr_get_mpi_stats_data(xtr_MPI_stats_t *mpi_stats, unsigned int threadid);
 unsigned int mpi_stats_get_num_partners(int *partners_vector);
+
+/**
+ * @brief Returns whether the statistic 'id' has been selected to be emitted.
+ */
+static inline int mpi_stats_is_reported(int id)
+{
+	return MPI_stats_info[id].report_enabled;
+}
 
 /**
  * @brief Initializes the MPI statistics by allocating and setting up a new xtr_MPI_stats_t structure.
@@ -477,50 +491,56 @@ unsigned int xtr_stats_MPI_get_positive_values(unsigned int threadid, xtr_stats_
 		stats_mpi_thread_data_t * thread_data = xtr_get_mpi_stats_data(mpi_stats, threadid);
 		if(thread_data != NULL)
 		{
-			if ((out_values[nevents] = thread_data->elapsed_time[P2P]) > 0)
+			if (mpi_stats_is_reported(MPI_BURST_STATS_TIME_IN_P2P) && (out_values[nevents] = thread_data->elapsed_time[P2P]) > 0)
 				out_statistic_type[nevents++] = MPI_BURST_STATS_TIME_IN_P2P;
-			if ((out_values[nevents] = thread_data->elapsed_time[COLLECTIVE]) > 0)
+			if (mpi_stats_is_reported(MPI_BURST_STATS_TIME_IN_COLLECTIVE) && (out_values[nevents] = thread_data->elapsed_time[COLLECTIVE]) > 0)
 				out_statistic_type[nevents++] = MPI_BURST_STATS_TIME_IN_COLLECTIVE;
-			if ((out_values[nevents] = thread_data->elapsed_time[COLLECTIVE_COMM_WORLD]) > 0)
+			if (mpi_stats_is_reported(MPI_BURST_STATS_TIME_IN_COLLECTIVE_WORLD) && (out_values[nevents] = thread_data->elapsed_time[COLLECTIVE_COMM_WORLD]) > 0)
 				out_statistic_type[nevents++] = MPI_BURST_STATS_TIME_IN_COLLECTIVE_WORLD;
-			if ((out_values[nevents] = thread_data->elapsed_time[OTHER]) > 0)
+			if (mpi_stats_is_reported(MPI_BURST_STATS_TIME_IN_OTHER) && (out_values[nevents] = thread_data->elapsed_time[OTHER]) > 0)
 				out_statistic_type[nevents++] = MPI_BURST_STATS_TIME_IN_OTHER;
 
 			elapsed_time_in_mpi = thread_data->elapsed_time[OTHER] + thread_data->elapsed_time[COLLECTIVE] + thread_data->elapsed_time[P2P];
-			if ( (out_values[nevents] = elapsed_time_in_mpi) > 0 )
+			if (mpi_stats_is_reported(MPI_BURST_STATS_TIME_IN_MPI) && (out_values[nevents] = elapsed_time_in_mpi) > 0)
 				out_statistic_type[nevents++] = MPI_BURST_STATS_TIME_IN_MPI;
-			if ((out_values[nevents] = thread_data->p2p_bytes_sent) > 0)
+			if (mpi_stats_is_reported(MPI_BURST_STATS_P2P_BYTES_SENT) && (out_values[nevents] = thread_data->p2p_bytes_sent) > 0)
 				out_statistic_type[nevents++] = MPI_BURST_STATS_P2P_BYTES_SENT;
-			if ((out_values[nevents] = thread_data->p2p_bytes_recv) > 0)
-				out_statistic_type[nevents++] =MPI_BURST_STATS_P2P_BYTES_RECV;
-			if ((out_values[nevents] = thread_data->p2p_communications) > 0)
+			if (mpi_stats_is_reported(MPI_BURST_STATS_P2P_BYTES_RECV) && (out_values[nevents] = thread_data->p2p_bytes_recv) > 0)
+				out_statistic_type[nevents++] = MPI_BURST_STATS_P2P_BYTES_RECV;
+			if (mpi_stats_is_reported(MPI_BURST_STATS_P2P_COUNT) && (out_values[nevents] = thread_data->p2p_communications) > 0)
 				out_statistic_type[nevents++] = MPI_BURST_STATS_P2P_COUNT;
-			if ((out_values[nevents] = thread_data->p2p_communications_in) > 0)
+			if (mpi_stats_is_reported(MPI_BURST_STATS_P2P_INCOMING_COUNT) && (out_values[nevents] = thread_data->p2p_communications_in) > 0)
 				out_statistic_type[nevents++] = MPI_BURST_STATS_P2P_INCOMING_COUNT;
-			if ((out_values[nevents] = thread_data->p2p_communications_out) > 0)
+			if (mpi_stats_is_reported(MPI_BURST_STATS_P2P_OUTGOING_COUNT) && (out_values[nevents] = thread_data->p2p_communications_out) > 0)
 				out_statistic_type[nevents++] = MPI_BURST_STATS_P2P_OUTGOING_COUNT;
-			if ((out_values[nevents] = thread_data->collective_bytes_sent) > 0)
+			if (mpi_stats_is_reported(MPI_BURST_STATS_COLLECTIVE_BYTES_SENT) && (out_values[nevents] = thread_data->collective_bytes_sent) > 0)
 				out_statistic_type[nevents++] = MPI_BURST_STATS_COLLECTIVE_BYTES_SENT;
-			if ((out_values[nevents] = thread_data->collective_bytes_recv) > 0)
+			if (mpi_stats_is_reported(MPI_BURST_STATS_COLLECTIVE_BYTES_RECV) && (out_values[nevents] = thread_data->collective_bytes_recv) > 0)
 				out_statistic_type[nevents++] = MPI_BURST_STATS_COLLECTIVE_BYTES_RECV;
-			if ((out_values[nevents] = thread_data->collective_communications) > 0)
+			if (mpi_stats_is_reported(MPI_BURST_STATS_COLLECTIVE_COUNT) && (out_values[nevents] = thread_data->collective_communications) > 0)
 				out_statistic_type[nevents++] = MPI_BURST_STATS_COLLECTIVE_COUNT;
-			if ((out_values[nevents] = thread_data->collective_world_communications) > 0)
+			if (mpi_stats_is_reported(MPI_BURST_STATS_COLLECTIVE_WORLD_COUNT) && (out_values[nevents] = thread_data->collective_world_communications) > 0)
 				out_statistic_type[nevents++] = MPI_BURST_STATS_COLLECTIVE_WORLD_COUNT;
-			if ((out_values[nevents] = thread_data->collective_world_bytes_recv) > 0)
+			if (mpi_stats_is_reported(MPI_BURST_STATS_COLLECTIVE_WORLD_BYTES_RECV) && (out_values[nevents] = thread_data->collective_world_bytes_recv) > 0)
 				out_statistic_type[nevents++] = MPI_BURST_STATS_COLLECTIVE_WORLD_BYTES_RECV;
-			if ((out_values[nevents] = thread_data->collective_world_bytes_sent) > 0)
+			if (mpi_stats_is_reported(MPI_BURST_STATS_COLLECTIVE_WORLD_BYTES_SENT) && (out_values[nevents] = thread_data->collective_world_bytes_sent) > 0)
 				out_statistic_type[nevents++] = MPI_BURST_STATS_COLLECTIVE_WORLD_BYTES_SENT;
-			if ((out_values[nevents] = thread_data->others_count) > 0)
+			if (mpi_stats_is_reported(MPI_BURST_STATS_OTHER_COUNT) && (out_values[nevents] = thread_data->others_count) > 0)
 				out_statistic_type[nevents++] = MPI_BURST_STATS_OTHER_COUNT;
 
-			num_partners = mpi_stats_get_num_partners(thread_data->p2p_partner_in);
-			if ( (out_values[nevents] = num_partners) > 0)
-				out_statistic_type[nevents++] = MPI_BURST_STATS_P2P_INCOMING_PARTNERS_COUNT;
+			if (mpi_stats_is_reported(MPI_BURST_STATS_P2P_INCOMING_PARTNERS_COUNT))
+			{
+				num_partners = mpi_stats_get_num_partners(thread_data->p2p_partner_in);
+				if ((out_values[nevents] = num_partners) > 0)
+					out_statistic_type[nevents++] = MPI_BURST_STATS_P2P_INCOMING_PARTNERS_COUNT;
+			}
 
-			num_partners = mpi_stats_get_num_partners(thread_data->p2p_partner_out);
-			if ( (out_values[nevents] = num_partners) > 0)
-				out_statistic_type[nevents++] = MPI_BURST_STATS_P2P_OUTGOING_PARTNERS_COUNT;
+			if (mpi_stats_is_reported(MPI_BURST_STATS_P2P_OUTGOING_PARTNERS_COUNT))
+			{
+				num_partners = mpi_stats_get_num_partners(thread_data->p2p_partner_out);
+				if ((out_values[nevents] = num_partners) > 0)
+					out_statistic_type[nevents++] = MPI_BURST_STATS_P2P_OUTGOING_PARTNERS_COUNT;
+			}
 		}
 	}
 	return nevents;

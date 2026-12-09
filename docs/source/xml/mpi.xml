@@ -1,4 +1,5 @@
 <mpi enabled="yes">
   <counters enabled="yes" />
   <comm-calls enabled="yes" />
+  <runtime-statistics enabled="yes">TIME_IN_MPI,TIME_IN_P2P,TIME_IN_COLLECTIVE</runtime-statistics>
 </mpi>

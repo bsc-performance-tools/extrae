@@ -3,4 +3,5 @@
   <task dependencies="yes" />
   <taskloop enabled="yes" dependencies="yes"/>
   <counters enabled="yes" />
+  <runtime-statistics enabled="yes" />
 </openmp>

@@ -47,13 +47,13 @@ int Trace_Mode_FirstMode (unsigned thread);
 /* Bursts mode specific */
 
 extern unsigned long long BurstMode_Threshold;
-extern int BurstMode_MPI_Stats;
-extern int BurstMode_OMP_Stats;
+extern int Tracing_MPI_Statistics;
+extern int Tracing_OMP_Statistics;
 extern int BurstMode_OMP_Summarization;
 
 #define MINIMUM_BURST_DURATION (BurstMode_Threshold)
-#define TRACING_MPI_STATISTICS (BurstMode_MPI_Stats)
-#define TRACING_OMP_STATISTICS (BurstMode_OMP_Stats)
+#define TRACING_MPI_STATISTICS (Tracing_MPI_Statistics)
+#define TRACING_OMP_STATISTICS (Tracing_OMP_Statistics)
 #define OMP_SUMMARIZATION_ENABLED (BurstMode_OMP_Summarization)
 
 

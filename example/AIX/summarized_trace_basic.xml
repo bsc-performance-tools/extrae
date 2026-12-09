@@ -9,12 +9,14 @@
   <mpi enabled="yes">
     <counters enabled="yes" />
     <comm-calls enabled="yes" />
+    <runtime-statistics enabled="no" />
   </mpi>
 
   <openmp enabled="yes">
     <locks enabled="no" />
       <taskloop enabled="no" />
     <counters enabled="yes" />
+    <runtime-statistics enabled="no" />
   </openmp>
 
   <pthread enabled="no">
@@ -36,7 +38,7 @@
     <memory-usage enabled="no" />
   </counters>
 
-  <burst enabled="no" threshold="500u" mpi-statistics="yes" omp-statistics="yes" omp-summarization="no" />
+  <burst enabled="no" threshold="500u" omp-summarization="no" />
 
 
   <sampling enabled="no" type="default" period="50m" variability="10m" />

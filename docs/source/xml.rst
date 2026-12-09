@@ -97,6 +97,19 @@ To activate this behavior, just set to ``yes`` the attribute of the nested
 certain MPI_Comm_* calls (_rank, _size) are excluded from instrumentation to
 reduce tracing overhead.
 
+``<runtime-statistics>`` selects the MPI statistics that are emitted when the
+library runs in burst mode (see :ref:`sec:XMLSectionBursts`). Its body is a
+comma-separated list of statistic names, matched case-insensitively; an empty
+body reports all of them. The available names are ``P2P_COUNT``,
+``P2P_BYTES_SENT``, ``P2P_BYTES_RECV``, ``P2P_INCOMING_COUNT``,
+``P2P_OUTGOING_COUNT``, ``P2P_INCOMING_PARTNERS_COUNT``,
+``P2P_OUTGOING_PARTNERS_COUNT``, ``COLLECTIVE_COUNT``,
+``COLLECTIVE_BYTES_SENT``, ``COLLECTIVE_BYTES_RECV``,
+``COLLECTIVE_WORLD_COUNT``, ``COLLECTIVE_WORLD_BYTES_SENT``,
+``COLLECTIVE_WORLD_BYTES_RECV``, ``OTHER_COUNT``, ``TIME_IN_MPI``,
+``TIME_IN_P2P``, ``TIME_IN_COLLECTIVE``, ``TIME_IN_COLLECTIVE_WORLD`` and
+``TIME_IN_OTHER``. Unknown names are reported and ignored.
+
 .. seealso::
 
   :envvar:`EXTRAE_DISABLE_MPI` and :envvar:`EXTRAE_MPI_COUNTERS_ON`
@@ -145,6 +158,11 @@ outlined routines. In addition to that, the user can also enable gathering
 information of locks and also gathering performance counters in all of these
 routines. This is achieved by modifying the enabled attribute of the
 ``<locks>`` and ``<counters>``, respectively.
+
+``<runtime-statistics>`` selects the OpenMP statistics that are emitted when
+the library runs in burst mode, following the same rules as in the MPI section.
+The available names are ``TIME_IN_RUNNING``, ``TIME_IN_SYNC``,
+``TIME_IN_OVERHEAD``, ``RUNNING_COUNT``, ``SYNC_COUNT`` and ``OVERHEAD_COUNT``.
 
 .. seealso:: 
 
@@ -546,8 +564,9 @@ runtime, and so on) when the current mode (through initial-mode in section
 discard all those computation bursts that last less than the selected threshold.
 
 In addition to that, when the tracing library is running in burst mode, it
-computes some statistics of MPI activity. Such statistics can be dumped in the
-tracefile by enabling ``mpi-statistics``.
+computes some statistics of the MPI and OpenMP activity. Which of them are
+dumped in the tracefile is configured with ``<runtime-statistics>`` in the
+``<mpi>`` and ``<openmp>`` sections.
 
 .. seealso::
 

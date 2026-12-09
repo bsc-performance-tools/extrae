@@ -23,11 +23,13 @@
 
 #include <stdlib.h>
 #include <stdio.h>
+#include <strings.h>
 #include "stats_module.h"
 
 #include "common.h"
 #include "change_mode.h"
 #include "omp_stats.h"
+#include "taskid.h"
 #include "threadid.h"
 #include "xalloc.h"
 
@@ -266,6 +268,87 @@ void xtr_stats_get_values(int threadid, xtr_stats_t **stats_obj, int out_num[], 
 			out_num[i] = virtual_table[stats_obj[i]->category].get_positive_values_and_ids(threadid, stats_obj[i], out_ids[i], out_values[i]);
 		}
 	}
+}
+
+/**
+ * @brief Sets which statistics of a runtime group are emitted into the trace.
+ *
+ * Every statistic is reported by default. 
+ * This routine replaces them with the statistics whose name matches one of the entries in 'metrics_to_report'.
+ * Empty entries are skipped and unknown names are reported with a warning.
+ * The statistics are still collected; this only filters what is emitted.
+ *
+ * @param metrics_to_report Array of statistic names. Ignored when 'num_metrics' is ENABLE_ALL_METRICS.
+ * @param num_metrics Number of entries in 'metrics_to_report', or ENABLE_ALL_METRICS to select all the statistics of the group.
+ * @param group Runtime group the names refer to.
+ *
+ * @return The number of selected statistics, or -1 if 'group' is not available in this library.
+ *
+ * @note To be called while parsing the configuration, before tracing starts. Not thread safe.
+ */
+int xtr_stats_set_metrics_to_report(char **metrics_to_report, int num_metrics, enum stats_group group)
+{
+	static const char *group_names[NUM_STATS_GROUPS] =
+	{
+		[MPI_STATS_GROUP] = "MPI",
+		[OMP_STATS_GROUP] = "OpenMP",
+	};
+	stats_info_t *stats_info = NULL;
+	int num_selected = 0;
+	int select_all = (num_metrics == ENABLE_ALL_METRICS);
+
+	if (group <= WRONG_STATS_GROUP || group >= NUM_STATS_GROUPS || virtual_table[group].get_ids_and_descriptions == NULL)
+	{
+		return -1;
+	}
+
+	stats_info = virtual_table[group].get_ids_and_descriptions();
+
+	for (int j = 0; stats_info[j].id != -1; ++j)
+	{
+		stats_info[j].report_enabled = select_all;
+		if (select_all)
+		{
+			++num_selected;
+		}
+	}
+
+	if (select_all)
+	{
+		return num_selected;
+	}
+
+	for (int i = 0; i < num_metrics; ++i)
+	{
+		int found = FALSE;
+
+		if (metrics_to_report[i] == NULL || metrics_to_report[i][0] == '\0')
+		{
+			continue;
+		}
+
+		for (int j = 0; stats_info[j].id != -1; ++j)
+		{
+			if (strcasecmp(stats_info[j].name, metrics_to_report[i]) == 0)
+			{
+				if (!stats_info[j].report_enabled)
+				{
+					stats_info[j].report_enabled = TRUE;
+					++num_selected;
+				}
+				found = TRUE;
+				break;
+			}
+		}
+
+		if (!found && TASKID == 0)
+		{
+			fprintf(stderr, PACKAGE_NAME": Warning! Unknown %s runtime statistic '%s'. It will be ignored.\n",
+			    group_names[group], metrics_to_report[i]);
+		}
+	}
+
+	return num_selected;
 }
 
 /**
