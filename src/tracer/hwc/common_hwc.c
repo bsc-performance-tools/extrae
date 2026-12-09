@@ -124,6 +124,34 @@ int HWC_Get_Current_Set (int threadid)
 	return HWC_Get_Thread_Data(threadid)->current_set;
 }
 
+/**
+ * @brief Returns the number of counters in the rotating set active for a thread.
+ *
+ * Only rotating sets are considered. The TopDown set is excluded because 
+ * they cannot be accumulated per region (e.g. in burst-mode statistics).
+ *
+ * @param threadid The thread whose current set is queried.
+ * @return The number of counters in the thread's current rotating set, or 0 if
+ *         there are no rotating sets (e.g. TopDown-only configurations).
+ */
+int HWC_Get_Num_Counters_In_Current_Set (int threadid)
+{
+	HWC_thread_data_t *hwc;
+	int set;
+
+	if (HWC_num_rotating_sets <= 0)
+		return 0;
+
+	hwc = HWC_Get_Thread_Data(threadid);
+	if (hwc == NULL)
+		return 0;
+
+	set = hwc->current_set;
+	if (set < 0 || set >= HWC_num_rotating_sets)
+		return 0;
+	return HWC_sets[set].num_counters;
+}
+
 /*
  * Returns the total number of sets.
  * \return The total number of sets. 
@@ -157,6 +185,36 @@ int HWC_Get_Set_Counters_Ids (int set_id, int **io_HWCIds)
 
 	*io_HWCIds = HWCIds;
 	return num_counters;
+}
+
+/**
+ * @brief Retrieves the name of a counter at a given position within a set.
+ *
+ * When the active backend can resolve the counter code, the real counter name
+ * (e.g. PAPI_TOT_INS) is returned; otherwise a generic "HWC_<code>" label is
+ * produced.
+ *
+ * @param set_id          The set the counter belongs to (0 .. HWC_Get_Num_Sets()-1).
+ * @param hwc_position    The position of the counter within the set (0 .. num_counters-1).
+ * @param out_name_buffer Caller-owned buffer where the name is written.
+ * @param buffer_size     Capacity of out_name_buffer in bytes.
+ * @return 0 on success, -1 if the arguments are invalid or the set or position
+ *         is out of range.
+ */
+int HWC_Get_Counter_Name (int set_id, int hwc_position, char *out_name_buffer, size_t buffer_size)
+{
+	if (out_name_buffer == NULL || buffer_size == 0 ||
+	    set_id < 0 || set_id >= HWC_num_sets ||
+	    hwc_position < 0 || hwc_position >= HWC_sets[set_id].num_counters)
+	{
+		return -1;
+	}
+
+	if (HWCBE_GET_COUNTER_NAME(HWC_sets[set_id].counters[hwc_position], out_name_buffer, buffer_size))
+		return 0;
+
+	snprintf(out_name_buffer, buffer_size, "HWC_%d", HWC_sets[set_id].counters[hwc_position]);
+	return 0;
 }
 
 #include "../../merger/paraver/HardwareCounters.h" /* XXX: Include should be moved to common files? */

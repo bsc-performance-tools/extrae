@@ -930,6 +930,25 @@ int HWCBE_PAPI_Read (unsigned int tid, long long *store_buffer)
 #endif
 }
 
+/**
+ * @brief Resolves a PAPI event code into its symbolic name.
+ *
+ * @param counter_code    The PAPI event code to translate.
+ * @param out_name_buffer Caller-owned buffer where the name is written.
+ * @param buffer_size     Capacity of out_name_buffer in bytes.
+ * @return 1 if the name was resolved, 0 otherwise.
+ */
+int HWCBE_PAPI_Get_Counter_Name (int counter_code, char *out_name_buffer, size_t buffer_size)
+{
+	char papi_name[PAPI_MAX_STR_LEN];
+
+	if (PAPI_event_code_to_name(counter_code, papi_name) != PAPI_OK)
+		return 0;
+
+	snprintf(out_name_buffer, buffer_size, "%s", papi_name);
+	return 1;
+}
+
 int HWCBE_PAPI_Reset (unsigned int tid)
 {
 	int reset_succeeded = TRUE;

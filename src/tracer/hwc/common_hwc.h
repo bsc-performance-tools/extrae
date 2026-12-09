@@ -153,6 +153,9 @@ extern enum ChangeType_t HWC_current_changetype;
 # define HWCBE_READ(thread_id, store_buffer)  \
     HWCBE_PAPI_Read(thread_id, store_buffer)
 
+# define HWCBE_GET_COUNTER_NAME(counter_code, out_name_buffer, buffer_size)  \
+    HWCBE_PAPI_Get_Counter_Name(counter_code, out_name_buffer, buffer_size)
+
 # define HWCBE_RESET(thread_id) \
     HWCBE_PAPI_Reset(thread_id)
 
@@ -190,6 +193,9 @@ extern enum ChangeType_t HWC_current_changetype;
 
 # define HWCBE_READ(thread_id, store_buffer)  \
     HWCBE_PMAPI_Read(thread_id, store_buffer)
+
+# define HWCBE_GET_COUNTER_NAME(counter_code, out_name_buffer, buffer_size)  \
+    HWCBE_PMAPI_Get_Counter_Name(counter_code, out_name_buffer, buffer_size)
 
 # define HWCBE_RESET(thread_id) 1
 

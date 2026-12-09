@@ -351,6 +351,21 @@ HWC_Definition_t *HWCBE_PMAPI_GetCounterDefinitions(unsigned *count)
 	return hwc_used;
 }
 
+/**
+ * @brief Name resolution is not supported in the PMAPI backend.
+ *
+ * Always fails so that HWC_Get_Counter_Name falls back to the generic
+ * "HWC_<code>" label built from the raw counter code.
+ */
+int HWCBE_PMAPI_Get_Counter_Name (int counter_code, char *out_name_buffer, size_t buffer_size)
+{
+	UNREFERENCED_PARAMETER(counter_code);
+	UNREFERENCED_PARAMETER(out_name_buffer);
+	UNREFERENCED_PARAMETER(buffer_size);
+
+	return 0;
+}
+
 /******************************************************************************
  **      Function name : PMAPI_Initialize
  **

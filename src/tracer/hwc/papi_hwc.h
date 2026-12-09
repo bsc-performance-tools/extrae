@@ -24,6 +24,7 @@
 #ifndef __PAPI_HWC_H__
 #define __PAPI_HWC_H__
 
+#include <stddef.h>
 #include "num_hwc.h"
 
 /*------------------------------------------------ Prototypes ---------------*/
@@ -39,6 +40,7 @@ int HWCBE_PAPI_Add_Set (int pretended_set, int rank, int ncounters, char **count
                       char **overflow_counters, unsigned long long *overflow_values);
 
 int HWCBE_PAPI_Read (unsigned int tid, long long *store_buffer);
+int HWCBE_PAPI_Get_Counter_Name (int counter_code, char *out_name_buffer, size_t buffer_size);
 int HWCBE_PAPI_Reset (unsigned int tid);
 int HWCBE_PAPI_Accum (unsigned int tid, long long *store_buffer);
 

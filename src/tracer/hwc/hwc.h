@@ -24,6 +24,8 @@
 #ifndef __HWC_H__
 #define __HWC_H__
 
+#include <stddef.h>
+
 /*------------------------------------------------ Global Variables ---------*/
 
 extern int HWCEnabled;
@@ -64,6 +66,8 @@ int HWC_Add_Set (int pretended_set, int rank, int ncounters, char **counters, ch
 void HWC_Start_Current_Set (UINT64 countglops, UINT64 time, int thread_id);
 void HWC_Stop_Current_Set (UINT64 time, int thread_id);
 int HWC_Get_Current_Set (int threadid);
+int HWC_Get_Num_Counters_In_Current_Set (int threadid);
+int HWC_Get_Counter_Name (int set_id, int hwc_position, char *out_name_buffer, size_t buffer_size);
 int HWC_Get_Num_Sets ();
 int HWC_Get_Set_Counters_Ids (int set_id, int **io_HWCIds);
 int HWC_Get_Set_Counters_ParaverIds (int set_id, int **io_HWCParaverIds);

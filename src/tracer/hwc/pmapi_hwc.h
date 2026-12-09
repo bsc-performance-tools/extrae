@@ -24,6 +24,8 @@
 #ifndef __PMAPI_HWC_H__
 #define __PMAPI_HWC_H__
 
+#include <stddef.h>
+
 /*------------------------------------------------ Prototypes ---------------*/
 
 void HWCBE_PMAPI_Initialize (int TRCOptions);
@@ -37,6 +39,8 @@ int HWCBE_PMAPI_Add_Set (int pretended_set, int rank, int ncounters, char **coun
                        char **overflow_counters, unsigned long long *overflow_values);
 
 int HWCBE_PMAPI_Read (unsigned int tid, long long *store_buffer);
+
+int HWCBE_PMAPI_Get_Counter_Name (int counter_code, char *out_name_buffer, size_t buffer_size);
 
 void HWCBE_PMAPI_CleanUp (unsigned nthreads);
 
