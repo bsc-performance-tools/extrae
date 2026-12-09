@@ -468,8 +468,8 @@ int HWCBE_PAPI_Start_Set (UINT64 countglops, UINT64 time, int numset, int thread
 
 	HWC_current_changeat = HWC_sets[numset].change_at;
 	HWC_current_changetype = HWC_sets[numset].change_type;
-	HWC_current_timebegin[threadid] = time;
-	HWC_current_glopsbegin[threadid] = countglops;
+	HWC_Get_Thread_Data(threadid)->timebegin = time;
+	HWC_Get_Thread_Data(threadid)->glopsbegin = countglops;
 
 	/* Mark this counter set as the current set */
 	HWCEVTSET(threadid) = HWC_sets[numset].eventsets[threadid];
@@ -807,16 +807,16 @@ int HWCBE_PAPI_Init_Thread (UINT64 time, int threadid, int forked)
 	}
 	/* Start the rotating set only when normal counters are configured. */
 	if (HWC_num_rotating_sets > 0)
-		HWC_Thread_Initialized[threadid] = HWCBE_PAPI_Start_Set (0, time, HWC_current_set[threadid], threadid);
+		HWC_Get_Thread_Data(threadid)->initialized = HWCBE_PAPI_Start_Set (0, time, HWC_Get_Thread_Data(threadid)->current_set, threadid);
 	else
-		HWC_Thread_Initialized[threadid] = HWC_TopDown_Enabled() &&
+		HWC_Get_Thread_Data(threadid)->initialized = HWC_TopDown_Enabled() &&
 			(HWC_sets[TopDown_set_index].eventsets[threadid] != PAPI_NULL);
 
 #if defined(ENABLE_PEBS_SAMPLING)                                               
 	    Extrae_IntelPEBS_startSampling();                                              
 #endif                                                                          
 
-	return HWC_Thread_Initialized[threadid];
+	return HWC_Get_Thread_Data(threadid)->initialized;
 }
 
 /* Read TopDown counters and emit their packed events. */

@@ -48,6 +48,7 @@ typedef struct
 	int first_trace_mode;
 	pthread_t pthread_id;
 	char *thread_name;
+	struct HWC_thread_data *hwc; /* Owned by the hardware-counter module. */
 } Extrae_thread_trace_data_t;
 
 #if defined(__cplusplus)

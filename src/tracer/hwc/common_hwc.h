@@ -78,18 +78,27 @@ typedef struct
   int sets_count;
 } HWC_Set_Count_t;
 
+/* Mutable counter state for one tracing thread. */
+typedef struct HWC_thread_data
+{
+	int initialized;
+	int current_set;
+	unsigned long long timebegin;
+	unsigned long long glopsbegin;
+	long long accumulated[MAX_HWC];
+	int accumulated_valid;
+} HWC_thread_data_t;
+
+HWC_thread_data_t *HWC_Get_Thread_Data (unsigned threadid);
+
 /*------------------------------------------------ Global Variables  --------*/
 
-extern int *HWC_Thread_Initialized;
 extern struct HWC_Set_t *HWC_sets;
 extern int HWC_num_sets;
 extern int HWC_num_rotating_sets;
 extern int TopDown_set_index;
 extern unsigned long long HWC_current_changeat;
-extern unsigned long long * HWC_current_timebegin;
-extern unsigned long long * HWC_current_glopsbegin;
 extern enum ChangeType_t HWC_current_changetype;
-extern int * HWC_current_set;
 
 /*------------------------------------------------ Useful macros ------------*/
 

@@ -67,13 +67,6 @@ int Reset_After_Read = FALSE;
 /* XXX: This variable should be defined at the Extrae core level */
 int Trace_HWC_Enabled = TRUE;     /* Global variable that allows the gathering of HWC information */
 
-int *HWC_Thread_Initialized;
-
-/* XXX: These buffers should probably be external to this module, 
-   and HWC_Accum should receive the buffer as an I/O parameter. */
-long long **Accumulated_HWC = NULL;
-int *Accumulated_HWC_Valid = NULL; /* Marks whether Accumulated_HWC has valid values */
-
 HWC_Set_Count_t *CommonHWCs = NULL; /* To keep track in how many sets each counter appears */
 int              AllHWCs    = 0;    /* Count of all the different counters from all sets   */
 
@@ -85,15 +78,29 @@ int              AllHWCs    = 0;    /* Count of all the different counters from 
 
 struct HWC_Set_t *HWC_sets = NULL;
 unsigned long long HWC_current_changeat = 0;
-unsigned long long * HWC_current_timebegin;
-unsigned long long * HWC_current_glopsbegin;
 enum ChangeType_t HWC_current_changetype = CHANGE_NEVER;
 enum ChangeTo_t HWC_current_changeto = CHANGE_SEQUENTIAL;
 int HWC_num_sets = 0;
-int * HWC_current_set;
 /* Count only the sets that rotate, the TopDown set is permanent. */
 int HWC_num_rotating_sets = 0;
 int TopDown_set_index = -1;
+
+/* Get the HWC record from an existing tracing slot. */
+HWC_thread_data_t *HWC_Get_Thread_Data (unsigned threadid)
+{
+	return get_thread_trace_data(threadid)->hwc;
+}
+
+/* Allocate missing HWC records for slots in [first, end). */
+static void HWC_Prepare_Thread_Data (unsigned first, unsigned end)
+{
+	for (unsigned i = first; i < end; i++)
+	{
+		Extrae_thread_trace_data_t *thread = get_thread_trace_data(i);
+		if (thread->hwc == NULL)
+			thread->hwc = xmalloc_and_zero(sizeof(*thread->hwc));
+	}
+}
 
 int HWC_TopDown_Enabled(void)
 {
@@ -114,7 +121,7 @@ int HWC_IsEnabled()
  */
 int HWC_Get_Current_Set (int threadid)
 {
-	return HWC_current_set[threadid];
+	return HWC_Get_Thread_Data(threadid)->current_set;
 }
 
 /*
@@ -235,7 +242,7 @@ void HWC_Stop_Current_Set (UINT64 time, int thread_id)
 		Extrae_counters_at_Time_Wrapper(time);
 
 		/* Actually stop the counters */
-		HWCBE_STOP_SET (time, HWC_current_set[thread_id], thread_id);
+		HWCBE_STOP_SET (time, HWC_Get_Thread_Data(thread_id)->current_set, thread_id);
 	}
 }
 
@@ -249,7 +256,7 @@ void HWC_Start_Current_Set (UINT64 countglops, UINT64 time, int thread_id)
 	if (HWC_num_rotating_sets > 0)
 	{
 		/* Actually start the counters */
-		HWCBE_START_SET (countglops, time, HWC_current_set[thread_id], thread_id);
+		HWCBE_START_SET (countglops, time, HWC_Get_Thread_Data(thread_id)->current_set, thread_id);
 	}
 }
 
@@ -266,10 +273,11 @@ void HWC_Start_Next_Set (UINT64 countglops, UINT64 time, int thread_id)
 		HWC_Stop_Current_Set (time, thread_id);
 		
 		/* Move to the next set */
+		HWC_thread_data_t *hwc = HWC_Get_Thread_Data(thread_id);
 		if (HWC_current_changeto == CHANGE_SEQUENTIAL)
-			HWC_current_set[thread_id] = (HWC_current_set[thread_id] + 1) % HWC_num_rotating_sets;
+			hwc->current_set = (hwc->current_set + 1) % HWC_num_rotating_sets;
 		else if (HWC_current_changeto == CHANGE_RANDOM)
-			HWC_current_set[thread_id] = xtr_random() % HWC_num_rotating_sets;
+			hwc->current_set = xtr_random() % HWC_num_rotating_sets;
 
 		HWC_Start_Current_Set (countglops, time, thread_id);
 	}
@@ -287,10 +295,11 @@ void HWC_Start_Previous_Set (UINT64 countglops, UINT64 time, int thread_id)
 		HWC_Stop_Current_Set (time, thread_id);
 
 		/* Move to the previous set */
+		HWC_thread_data_t *hwc = HWC_Get_Thread_Data(thread_id);
 		if (HWC_current_changeto == CHANGE_SEQUENTIAL)
-			HWC_current_set[thread_id] = ((HWC_current_set[thread_id] - 1) < 0) ? (HWC_num_rotating_sets - 1) : (HWC_current_set[thread_id] - 1) ;
+			hwc->current_set = hwc->current_set < 1 ? HWC_num_rotating_sets - 1 : hwc->current_set - 1;
 		else if (HWC_current_changeto == CHANGE_RANDOM)
-			HWC_current_set[thread_id] = xtr_random() % HWC_num_rotating_sets;
+			hwc->current_set = xtr_random() % HWC_num_rotating_sets;
 
 		HWC_Start_Current_Set (countglops, time, thread_id);
 	}
@@ -310,7 +319,7 @@ static inline int CheckForHWCSetChange_GLOPS (UINT64 countglops, UINT64 time, in
 
 	if (HWC_current_changeat != 0)
 	{
-		if (HWC_current_glopsbegin[threadid] + HWC_current_changeat <= countglops)
+		if (HWC_Get_Thread_Data(threadid)->glopsbegin + HWC_current_changeat <= countglops)
 		{
 			HWC_Start_Next_Set (countglops, time, threadid);
 			ret = 1;
@@ -329,9 +338,7 @@ static inline int CheckForHWCSetChange_TIME (UINT64 countglops, UINT64 time, int
 {
 	int ret = 0;
 
-//	fprintf (stderr, "HWC_current_timebegin[%d]=%llu HWC_current_changeat=%llu time = %llu\n", THREADID, HWC_current_timebegin[threadid], HWC_current_changeat, time);
-
-	if (HWC_current_timebegin[threadid] + HWC_current_changeat < time)
+	if (HWC_Get_Thread_Data(threadid)->timebegin + HWC_current_changeat < time)
 	{
 		HWC_Start_Next_Set (countglops, time, threadid);
 		ret = 1;
@@ -362,14 +369,10 @@ int HWC_Check_Pending_Set_Change (UINT64 countglops, UINT64 time, int thread_id)
  */
 void HWC_Initialize (int options)
 {
-	int num_threads = Backend_getMaximumOfThreads();
+	unsigned num_threads = Backend_getMaximumOfThreads();
 
-	HWC_current_set = (int *)xmalloc_and_zero(sizeof(int) * num_threads);
+	HWC_Prepare_Thread_Data (0, num_threads);
 
-	HWC_current_timebegin = (unsigned long long *)xmalloc(sizeof(unsigned long long) * num_threads);
-
-	HWC_current_glopsbegin = (unsigned long long *)xmalloc(sizeof(unsigned long long) * num_threads);
-	
 	HWCBE_INITIALIZE(options);
 }
 
@@ -378,22 +381,20 @@ void HWC_Initialize (int options)
  */
 void HWC_CleanUp (unsigned nthreads)
 {
-	unsigned u;
-
 	if (HWC_num_sets > 0)
-	{
 		HWCBE_CLEANUP_COUNTERS_THREAD(nthreads);
 
-		xfree (HWC_current_set);
-		xfree (HWC_current_timebegin);
-		xfree (HWC_current_glopsbegin);
-		xfree (HWC_Thread_Initialized);
-		xfree (Accumulated_HWC_Valid);
-		for (u = 0; u < nthreads; u++)
+	/* Skip missing slots and slots without HWC data.
+	 * Clear each HWC pointer after freeing its record.
+	 */
+	for (unsigned i = 0; i < nthreads; i++)
+	{
+		Extrae_thread_trace_data_t *thread = get_thread_trace_data(i);
+		if (thread != NULL && thread->hwc != NULL)
 		{
-			xfree (Accumulated_HWC[u]);
+			xfree (thread->hwc);
+			thread->hwc = NULL;
 		}
-		xfree (Accumulated_HWC);
 	}
 }
 
@@ -405,23 +406,14 @@ void HWC_Start_Counters (int num_threads, UINT64 time, int forked)
 {
 	int i;
 
-	/* Allocate memory if this process has not been forked */
+	/* If no counter sets are configured, there is nothing to start. */
+	if (HWC_num_sets <= 0)
+		return;
+
+	/* Make sure each thread has an HWC record before starting counters. */
+	HWC_Prepare_Thread_Data (0, num_threads);
 	if (!forked)
 	{
-		/* Allocate and mark all the threads as uninitialized */
-		HWC_Thread_Initialized = (int *) xmalloc_and_zero (sizeof(int) * num_threads);
-
-		Accumulated_HWC_Valid = (int *)xmalloc_and_zero(sizeof(int) * num_threads);
-		Accumulated_HWC = (long long **)xmalloc_and_zero(sizeof(long long *) * num_threads);
-
-		for (i = 0; i < num_threads; i++)
-		{
-			Accumulated_HWC[i] = (long long *)xmalloc_and_zero(sizeof(long long) * MAX_HWC);
-		}
-
-		if (HWC_num_sets <= 0)
-			return;
-
 		HWC_num_rotating_sets = HWC_num_sets - HWC_TopDown_Enabled();
 		HWCEnabled = TRUE;
 	}
@@ -429,62 +421,32 @@ void HWC_Start_Counters (int num_threads, UINT64 time, int forked)
 	/* Init counters for thread 0 */
 	HWCEnabled = HWCBE_START_COUNTERS_THREAD (time, 0, forked);
 
-	/* Inherit hwc set change values from thread 0 */
+	/* Copy thread 0's start time and global operation count to the other threads.
+	 * Each thread keeps its own selected counter set.
+	 */
+	HWC_thread_data_t *main_hwc = HWC_Get_Thread_Data(0);
 	for (i = 1; i < num_threads; i++)
 	{
-/*
- * XXX This used to be uncommented. Sets the same counter set to all the threads
- * of a task. Commented to allow every thread to have a different set.
-
-		HWC_current_set[i] = HWC_current_set[0];
-*/
-		HWC_current_timebegin[i] = HWC_current_timebegin[0];
-		HWC_current_glopsbegin[i] = HWC_current_glopsbegin[0];
+		HWC_thread_data_t *hwc = HWC_Get_Thread_Data(i);
+		hwc->timebegin = main_hwc->timebegin;
+		hwc->glopsbegin = main_hwc->glopsbegin;
 	}
 }
 
 /** 
- * Starts reading counters for new threads. 
+ * Prepares storage for new threads before they can read counters.
  * \param old_num_threads Previous number of threads.
  * \param new_num_threads New number of threads.
  */
 void HWC_Restart_Counters (int old_num_threads, int new_num_threads)
 {
-	int i;
-
 #if defined(PAPI_COUNTERS)
-	for (i = 0; i < HWC_num_sets; i++)
+	for (int i = 0; i < HWC_num_sets; i++)
 		HWCBE_PAPI_Allocate_eventsets_per_thread (i, old_num_threads, new_num_threads);
 #endif
 
-	HWC_Thread_Initialized = (int *) xrealloc (HWC_Thread_Initialized, sizeof(int) * new_num_threads);
-	
-	/* Mark all the threads as uninitialized */
-	for (i = old_num_threads; i < new_num_threads; i++)
-		HWC_Thread_Initialized[i] = FALSE;
-
-	Accumulated_HWC_Valid = (int *) xrealloc (Accumulated_HWC_Valid, sizeof(int) * new_num_threads);
-	
-	Accumulated_HWC = (long long **) xrealloc (Accumulated_HWC, sizeof(long long *) * new_num_threads);
-	
-	for (i = old_num_threads; i < new_num_threads; i++)
-	{
-		Accumulated_HWC[i] = (long long *)xmalloc(sizeof(long long) * MAX_HWC);
-		HWC_Accum_Reset(i);
-	}
-
-	HWC_current_set = (int *) xrealloc (HWC_current_set, sizeof(int) * new_num_threads);
-	
-	HWC_current_timebegin = (unsigned long long *) xrealloc (HWC_current_timebegin, sizeof(unsigned long long) * new_num_threads);
-	
-	HWC_current_glopsbegin = (unsigned long long *) xrealloc (HWC_current_glopsbegin, sizeof(unsigned long long) * new_num_threads);
-	
-	for (i = old_num_threads; i < new_num_threads; i++)
-	{
-		HWC_current_set[i] = 0;
-		HWC_current_timebegin[i] = 0;
-		HWC_current_glopsbegin[i] = 0;
-	}
+	if (HWC_num_sets > 0)
+		HWC_Prepare_Thread_Data (old_num_threads, new_num_threads);
 }
 
 /**
@@ -511,7 +473,7 @@ HWC_Parse_XML_Config (int task_id, int num_tasks, char *distribution)
 			HWC_current_changeto = CHANGE_RANDOM;
 
 			for(threadid=0; threadid<Backend_getMaximumOfThreads(); threadid++) 
-				HWC_current_set[threadid] = rset;
+				HWC_Get_Thread_Data(threadid)->current_set = rset;
 
 			if (task_id == 0)
 				fprintf (stdout, PACKAGE_NAME": Starting distribution hardware counters set is established to 'random'\n");
@@ -521,7 +483,7 @@ HWC_Parse_XML_Config (int task_id, int num_tasks, char *distribution)
 			/* Sets are distributed among tasks like:
 			0 1 2 3 .. n-1 0 1 2 3 .. n-1  0 1 2 3 ... */
 			for(threadid=0; threadid<Backend_getMaximumOfThreads(); threadid++) 
-				HWC_current_set[threadid] = task_id % HWC_num_rotating_sets;
+				HWC_Get_Thread_Data(threadid)->current_set = task_id % HWC_num_rotating_sets;
 
 			if (task_id == 0)
 				fprintf (stdout, PACKAGE_NAME": Starting distribution hardware counters set is established to 'cyclic'\n");
@@ -534,7 +496,7 @@ HWC_Parse_XML_Config (int task_id, int num_tasks, char *distribution)
 			maxThreads = Backend_getMaximumOfThreads();
 			for(threadid=0; threadid<maxThreads; threadid++)
 			{
-				HWC_current_set[threadid] = (maxThreads * task_id + threadid) % HWC_num_rotating_sets;
+				HWC_Get_Thread_Data(threadid)->current_set = (maxThreads * task_id + threadid) % HWC_num_rotating_sets;
 			}
 
 			if (task_id == 0)
@@ -551,9 +513,9 @@ HWC_Parse_XML_Config (int task_id, int num_tasks, char *distribution)
 			for(threadid=0; threadid<Backend_getMaximumOfThreads(); threadid++) 
 			{
 				if (BlockDivisor > 0)
-					HWC_current_set[threadid] = task_id / BlockDivisor;
+					HWC_Get_Thread_Data(threadid)->current_set = task_id / BlockDivisor;
 				else
-					HWC_current_set[threadid] = 0;
+					HWC_Get_Thread_Data(threadid)->current_set = 0;
 			}
 
 			if (task_id == 0)
@@ -568,11 +530,11 @@ HWC_Parse_XML_Config (int task_id, int num_tasks, char *distribution)
 				if (task_id == 0)
 					fprintf (stderr, PACKAGE_NAME": Warning! Cannot identify '%s' as a valid starting distribution set on the CPU counters. Setting to the first one.\n", distribution);
 				for(threadid=0; threadid<Backend_getMaximumOfThreads(); threadid++)
-					HWC_current_set[threadid] = 0;
+					HWC_Get_Thread_Data(threadid)->current_set = 0;
 			}
 			else
 				for(threadid=0; threadid<Backend_getMaximumOfThreads(); threadid++)
-					HWC_current_set[threadid] = (HWC_num_rotating_sets<value-1)?HWC_num_rotating_sets:value-1;
+					HWC_Get_Thread_Data(threadid)->current_set = (HWC_num_rotating_sets<value-1)?HWC_num_rotating_sets:value-1;
 		}
 	}
 }
@@ -603,7 +565,7 @@ int HWC_Read (unsigned int tid, UINT64 time, long long *store_buffer)
 
 	if (HWCEnabled)
 	{
-		if (!HWC_Thread_Initialized[tid])
+		if (!HWC_Get_Thread_Data(tid)->initialized)
 			HWCBE_START_COUNTERS_THREAD(time, tid, FALSE);
 		TOUCH_LASTFIELD( store_buffer );
 
@@ -644,19 +606,19 @@ int HWC_Accum (unsigned int tid, UINT64 time)
 
 	if (HWCEnabled && HWC_num_rotating_sets > 0)
 	{
-		if (!HWC_Thread_Initialized[tid])
+		if (!HWC_Get_Thread_Data(tid)->initialized)
 			HWCBE_START_COUNTERS_THREAD(time, tid, FALSE);
-		TOUCH_LASTFIELD( Accumulated_HWC[tid] );
+		TOUCH_LASTFIELD( HWC_Get_Thread_Data(tid)->accumulated );
 
 #if defined(SAMPLING_SUPPORT)
 		/* If sampling is enabled, the counters are always in "accumulate" mode
 		   because PAPI_reset is not called */
-		accum_ok = HWCBE_READ (tid, Accumulated_HWC[tid]);
+		accum_ok = HWCBE_READ (tid, HWC_Get_Thread_Data(tid)->accumulated);
 #else
-		accum_ok = HWCBE_ACCUM (tid, Accumulated_HWC[tid]);
+		accum_ok = HWCBE_ACCUM (tid, HWC_Get_Thread_Data(tid)->accumulated);
 #endif
 
-		Accumulated_HWC_Valid[tid] = TRUE;
+		HWC_Get_Thread_Data(tid)->accumulated_valid = TRUE;
 	}
 	return (HWCEnabled && accum_ok);
 }
@@ -670,8 +632,8 @@ int HWC_Accum_Reset (unsigned int tid)
 {
 	if (HWCEnabled)
 	{
-		Accumulated_HWC_Valid[tid] = FALSE;
-		xmemset(Accumulated_HWC[tid], 0, MAX_HWC * sizeof(long long));
+		HWC_Get_Thread_Data(tid)->accumulated_valid = FALSE;
+		xmemset(HWC_Get_Thread_Data(tid)->accumulated, 0, MAX_HWC * sizeof(long long));
 		return 1;
 	}
 	else return 0;
@@ -680,7 +642,7 @@ int HWC_Accum_Reset (unsigned int tid)
 /** Returns whether Accumulated_HWC contains valid values or not */
 int HWC_Accum_Valid_Values (unsigned int tid) 
 {
-	return ( HWCEnabled ? Accumulated_HWC_Valid[tid] : 0 );
+	return ( HWCEnabled ? HWC_Get_Thread_Data(tid)->accumulated_valid : 0 );
 }
 
 /** 
@@ -692,7 +654,7 @@ int HWC_Accum_Copy_Here (unsigned int tid, long long *store_buffer)
 {
 	if (HWCEnabled)
 	{
-		memcpy(store_buffer, Accumulated_HWC[tid], MAX_HWC * sizeof(long long));
+		memcpy(store_buffer, HWC_Get_Thread_Data(tid)->accumulated, MAX_HWC * sizeof(long long));
 		return 1;
 	}
 	else return 0;
@@ -706,11 +668,14 @@ int HWC_Accum_Copy_Here (unsigned int tid, long long *store_buffer)
 int HWC_Accum_Add_Here (unsigned int tid, long long *store_buffer)
 {
 	int i;
+
 	if (HWCEnabled)
 	{
-		for (i=0; i<MAX_HWC; i++)
+		HWC_thread_data_t *hwc = HWC_Get_Thread_Data(tid);
+
+		for (i = 0; i < MAX_HWC; i++)
 		{
-			store_buffer[i] += 	Accumulated_HWC[tid][i];
+			store_buffer[i] += hwc->accumulated[i];
 		}
 		return 1;
 	}

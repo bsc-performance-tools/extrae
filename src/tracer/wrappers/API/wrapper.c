@@ -1960,8 +1960,6 @@ Backend_remove_residual_files(int me, int runningInDynInst)
 		}
 	}
 
-	Backend_ChangeNumberOfThreads_InInstrumentation(get_maximum_NumOfThreads());
-
 	/* Remove the locals .sym file */
 	for (int u = 0; u < get_maximum_NumOfThreads(); u++)
 	{
@@ -2071,6 +2069,8 @@ Backend_preInitialize(int me, int world_size, const char *config_file, int forke
 	Backend_preInitialize_libraries(me);
 #endif // STANDALONE
 
+	/* Counter configuration needs a tracing slot for each initial thread. */
+	Backend_ChangeNumberOfThreads_InInstrumentation(get_maximum_NumOfThreads());
 	Backend_preInitialize_tracing(me , config_file, world_size, forked);
 	Backend_remove_residual_files(me, runningInDynInst);
 
@@ -2801,6 +2801,10 @@ Backend_free_allocated_memory()
 		}
 		pthread_mutex_unlock(&pthreadFreeBuffer_mtx);
 	}
+#if USE_HARDWARE_COUNTERS
+	/* HWC cleanup needs the thread records to reach its per-thread state. */
+	HWC_CleanUp (get_maximum_NumOfThreads());
+#endif
 	/* Free thread names before freeing thread records. */
 	pthread_mutex_lock(&pthreadFreeBuffer_mtx);
 	Extrae_allocate_thread_CleanUp();
@@ -2820,9 +2824,6 @@ Backend_free_allocated_memory()
 	TimeSync_CleanUp();
 	InstrumentUFroutines_GCC_CleanUp();
 	InstrumentUFroutines_XL_CleanUp();
-#if USE_HARDWARE_COUNTERS
-	HWC_CleanUp (get_maximum_NumOfThreads());
-#endif
 }
 
 void
