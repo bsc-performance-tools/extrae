@@ -74,15 +74,15 @@ static unsigned topdown_level_global = TOPDOWN_DISABLED;
 static unsigned topdown_num_counters = 0;
 
 static const char *top_down_l1[TOPDOWN_NUM_COUNTERS_LVL1] = {
-	"TOPDOWN_RETIRING_PERC", "TOPDOWN_BAD_SPEC_PERC",
-	"TOPDOWN_FE_BOUND_PERC", "TOPDOWN_BE_BOUND_PERC"
+	"topdown:::TOPDOWN_RETIRING_PERC", "topdown:::TOPDOWN_BAD_SPEC_PERC",
+	"topdown:::TOPDOWN_FE_BOUND_PERC", "topdown:::TOPDOWN_BE_BOUND_PERC"
 };
 
 static const char *top_down_l2[TOPDOWN_NUM_COUNTERS_LVL2] = {
-	"TOPDOWN_HEAVY_OPS_PERC", "TOPDOWN_LIGHT_OPS_PERC",
-	"TOPDOWN_BR_MISPREDICT_PERC", "TOPDOWN_MACHINE_CLEARS_PERC",
-	"TOPDOWN_FETCH_LAT_PERC", "TOPDOWN_FETCH_BAND_PERC",
-	"TOPDOWN_MEM_BOUND_PERC", "TOPDOWN_CORE_BOUND_PERC"
+	"topdown:::TOPDOWN_HEAVY_OPS_PERC", "topdown:::TOPDOWN_LIGHT_OPS_PERC",
+	"topdown:::TOPDOWN_BR_MISPREDICT_PERC", "topdown:::TOPDOWN_MACHINE_CLEARS_PERC",
+	"topdown:::TOPDOWN_FETCH_LAT_PERC", "topdown:::TOPDOWN_FETCH_BAND_PERC",
+	"topdown:::TOPDOWN_MEM_BOUND_PERC", "topdown:::TOPDOWN_CORE_BOUND_PERC"
 };
 
 /* Identify the TopDown set by its first counter. */
@@ -845,6 +845,14 @@ int HWCBE_PAPI_Emit_TopDown_Counters (unsigned int tid, UINT64 time)
 		fprintf (stderr, PACKAGE_NAME": TopDown PAPI_read failed for thread %d evtset %d\n",
 			tid, topdown_eventset);
 		return FALSE;
+	}
+	/* PAPI_read returns the TopDown fractions accumulated since the last
+	 * reset. Reset now so the next record covers only the following interval,
+	 * like the other hardware counters. */
+	if (PAPI_reset(topdown_eventset) != PAPI_OK)
+	{
+		fprintf (stderr, PACKAGE_NAME": TopDown PAPI_reset failed for thread %d evtset %d\n",
+			tid, topdown_eventset);
 	}
 	num_counters = HWC_sets[TopDown_set_index].num_counters;
 	for (counter = 0; counter < num_counters; counter++)
