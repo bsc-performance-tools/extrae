@@ -80,31 +80,31 @@ typedef struct stats_omp_thread_data
 /**
  * OpenMP-specific statistics structure.
  * 
- * The first field must be of type 'xtr_stats_t' to maintain compatibility with the stats manager.
+ * The first field must be of type 'xtr_runtime_stats_t' to maintain compatibility with the stats manager.
  * 
- * The 'common_stats_fields' field stores per-thread OpenMP runtime statistics.
- * Specifically, 'common_stats_fields.data' points to an array of 'stats_omp_thread_data_t' 
- * structures, with one entry per thread.
+ * The 'common_stats_fields' field stores the OpenMP runtime statistics of a single thread.
+ * Specifically, 'common_stats_fields.data' points to one 'stats_omp_thread_data_t' structure.
  * 
- * The 'open_regions_stack' field is an array of stacks (one per thread), used to track nested 
- * OpenMP region calls during execution.
+ * The 'open_regions_stack' field tracks the nested OpenMP region calls of that thread.
+ * It is only allocated for the live statistics of a thread, snapshots leave it NULL.
  */
 typedef struct xtr_OpenMP_stats
 {
-  xtr_stats_t common_stats_fields;   // Common statistics fields required by the stats manager
-  unsigned int size;                 // Number of elements in 'common_stats_fields' and 'open_regions_stack' (used for memory allocation)
-  struct stack **open_regions_stack; // Per-thread stacks for tracking nested region calls
+  xtr_runtime_stats_t common_stats_fields; // Common statistics fields required by the stats manager
+  struct stack *open_regions_stack;        // Stack for tracking nested region calls, NULL in snapshots
 } xtr_OpenMP_stats_t;
 
 
-void *xtr_stats_OMP_init( void );
-void xtr_stats_OMP_realloc ( xtr_stats_t *stats, unsigned int new_num_threads );
-void xtr_stats_OMP_reset(unsigned int threadid, xtr_stats_t *stats);
-xtr_stats_t *xtr_stats_OMP_dup ( xtr_stats_t *stats );
-void xtr_stats_OMP_copy(unsigned int threaid, xtr_stats_t *stats_origin, xtr_stats_t *stats_destination);
-void xtr_stats_OMP_subtract(unsigned int threadid, xtr_stats_t *stats, xtr_stats_t *subtrahend, xtr_stats_t *destiantion);
-unsigned int xtr_stats_OMP_get_values(unsigned int threadid, xtr_stats_t *stats, INT32 *out_statistic_type, UINT64 *out_values);
-unsigned int xtr_stats_OMP_get_positive_values(unsigned int threadid, xtr_stats_t *stats, INT32 *out_statistic_type, UINT64 *out_values);
+void xtr_stats_OMP_init( void );
+void xtr_stats_OMP_change_num_threads( int new_num_threads );
+xtr_runtime_stats_t *xtr_stats_OMP_new( void );
+void xtr_stats_OMP_reset( xtr_runtime_stats_t *stats );
+xtr_runtime_stats_t *xtr_stats_OMP_dup_current_stats( void );
+void xtr_stats_OMP_copy( xtr_runtime_stats_t *stats_origin, xtr_runtime_stats_t *stats_destination );
+void xtr_stats_OMP_copy_current_stats( xtr_runtime_stats_t *stats_destination );
+void xtr_stats_OMP_subtract( xtr_runtime_stats_t *minuend, xtr_runtime_stats_t *subtrahend, xtr_runtime_stats_t *destination );
+unsigned int xtr_stats_OMP_get_values( xtr_runtime_stats_t *stats, INT32 *out_statistic_type, UINT64 *out_values );
+unsigned int xtr_stats_OMP_get_positive_values( xtr_runtime_stats_t *stats, INT32 *out_statistic_type, UINT64 *out_values );
 stats_info_t *xtr_stats_OMP_get_types_and_descriptions( void );
 
 void xtr_stats_OMP_update_par_OL_entry (void);
@@ -114,7 +114,8 @@ void xtr_stats_OMP_update_synchronization_exit(void);
 void xtr_stats_OMP_update_overhead_entry(void);
 void xtr_stats_OMP_update_overhead_exit(void);
 
-void xtr_stats_OMP_free( xtr_stats_t *omp_stats );
-void xtr_print_debug_omp_stats(unsigned int threadid);
+void xtr_stats_OMP_free( xtr_runtime_stats_t *stats );
+void xtr_stats_OMP_finalize( void );
+void xtr_print_debug_omp_stats( xtr_runtime_stats_t *stats );
 
 #endif /* End of OMP_STATS_DEFINED */

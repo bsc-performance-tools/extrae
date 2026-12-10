@@ -2196,7 +2196,7 @@ unsigned Backend_ChangeNumberOfThreads (unsigned numberofthreads, int increase_b
 #if defined(HAVE_BURST)
 			/* Make room for the new threads in burst mode and statistics. */
 			xtr_burst_realloc(new_num_threads);
-			xtr_stats_change_nthreads(new_num_threads);
+			xtr_stats_change_num_threads(new_num_threads);
 #endif
 
 #if USE_HARDWARE_COUNTERS

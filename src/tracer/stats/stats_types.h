@@ -41,21 +41,32 @@ enum stats_group
 #define ENABLE_ALL_METRICS -1
 
 /**
- * Base statistics structure.
+ * Base structure of a single runtime's statistics for one thread.
  * 
  * This structure must be the first field in any runtime-specific
  * statistics structure. This design allows access to the common
  * fields defined here without requiring explicit casting.
  * 
- * A statistics object serves two main purposes:
- * 1. To store the accumulated statistics up to a given point in time.
+ * A runtime statistics object serves two main purposes:
+ * 1. To store the accumulated statistics of one thread up to a given point in time.
  * 2. To store the differences (deltas) between two statistics objects 
  *    captured at different timestamps.
  */
-typedef struct xtr_stats
+typedef struct xtr_runtime_stats
 {
   enum stats_group category; // Indicates the runtime category/type
-  void *data;                // Pointer to runtime-specific statistics data
+  void *data;                // Pointer to the runtime-specific data of one thread
+} xtr_runtime_stats_t;
+
+/**
+ * Statistics of all the runtimes for one thread.
+ *
+ * Each slot is indexed by 'enum stats_group' and is NULL when that
+ * runtime's statistics are disabled.
+ */
+typedef struct xtr_stats
+{
+  xtr_runtime_stats_t *slots[NUM_STATS_GROUPS];
 } xtr_stats_t;
 
 

@@ -14,46 +14,111 @@
 
 
 /**
- * These are the routines that every runtime statistic has to implement
+ * These are the routines that every runtime statistic has to implement.
+ *
+ * Each runtime keeps the live statistics of the calling thread in TLS,
+ * so the routines that read them ('copy_current_stats', 'dup_current_stats')
+ * do not take a thread identifier.
 */
 typedef struct stats_vtable
 {
-  void (*reset) (unsigned int threadid, xtr_stats_t *self);
-  void (*copyto) (unsigned int threadid, xtr_stats_t *self, xtr_stats_t *dest) ;
-  xtr_stats_t * (*dup) (xtr_stats_t * self);
-  void (*subtract) (unsigned int threadid, xtr_stats_t *self, xtr_stats_t *subtrahend, xtr_stats_t *destination);
-  unsigned int (*get_positive_values_and_ids) ( unsigned int threadid, xtr_stats_t *self, INT32 *out_type, UINT64 *out_values);
+  xtr_runtime_stats_t * (*new) (void);
+  void (*reset) (xtr_runtime_stats_t *self);
+  void (*copyto) (xtr_runtime_stats_t *self, xtr_runtime_stats_t *dest);
+  void (*copy_current_stats) (xtr_runtime_stats_t *dest);
+  xtr_runtime_stats_t * (*dup_current_stats) (void);
+  void (*subtract) (xtr_runtime_stats_t *self, xtr_runtime_stats_t *subtrahend, xtr_runtime_stats_t *destination);
+  unsigned int (*get_positive_values_and_ids) (xtr_runtime_stats_t *self, INT32 *out_type, UINT64 *out_values);
   stats_info_t * (*get_ids_and_descriptions) ( void );
-  void (*realloc) (xtr_stats_t * self, unsigned int new_num_threads);
-  void (*free) (xtr_stats_t * self);
+  void (*change_num_threads) (int new_num_threads);
+  void (*free) (xtr_runtime_stats_t *self);
+  void (*finalize) (void);
   unsigned int nevents;
 }stats_vtable_st;
 
 
-xtr_stats_t ** xtr_stats_initialize( void );
+/**
+ * @brief Initializes the statistics of every enabled runtime.
+ */
+void xtr_stats_initialize (void);
 
-void xtr_stats_realloc (xtr_stats_t **stats, int new_num_threads );
+/**
+ * @brief Grows the per-thread registries of every enabled runtime.
+ * @param new_num_threads The new number of threads.
+ */
+void xtr_stats_change_num_threads (int new_num_threads);
 
-void xtr_stats_change_nthreads(int new_num_threads);
+/**
+ * @brief Sets every statistic in stats_obj to zero.
+ * @param stats_obj Statistics object to reset.
+ */
+void xtr_stats_reset (xtr_stats_t *stats_obj);
 
-void xtr_stats_reset(xtr_stats_t **stats_obj);
+/**
+ * @brief Creates a snapshot of the calling thread's live statistics.
+ * @return New statistics object, to be released with xtr_stats_free().
+ */
+xtr_stats_t *xtr_stats_dup_current_stats (void);
 
-xtr_stats_t **xtr_stats_dup(xtr_stats_t **stats_obj);
+/**
+ * @brief Copies the statistics of stats_obj_from into stats_obj_to.
+ * @param stats_obj_from Source statistics object.
+ * @param stats_obj_to Destination statistics object.
+ */
+void xtr_stats_copyto (xtr_stats_t *stats_obj_from, xtr_stats_t *stats_obj_to);
 
-void xtr_stats_copyto(xtr_stats_t **stats_obj_from, xtr_stats_t **stats_obj_to);
+/**
+ * @brief Copies the calling thread's live statistics into stats_obj_to.
+ * @param stats_obj_to Destination statistics object.
+ */
+void xtr_stats_copy_current_stats (xtr_stats_t *stats_obj_to);
 
-int xtr_stats_get_category(xtr_stats_t *stats_obj);
+/**
+ * @brief Retrieves the positive statistics of stats_obj and their ids, per runtime.
+ * @param stats_obj Statistics object to read.
+ * @param out_num Number of values written for each runtime.
+ * @param out_ids Statistic ids, per runtime.
+ * @param out_values Statistic values, per runtime.
+ */
+void xtr_stats_get_values (xtr_stats_t *stats_obj, int out_num[], INT32 out_ids[][STATS_SIZE_PER_GROUP], UINT64 out_values[][STATS_SIZE_PER_GROUP]);
 
-void xtr_stats_get_values(int threadid, xtr_stats_t **stats_obj, int out_num[], INT32 out_ids[][STATS_SIZE_PER_GROUP], UINT64 out_values[][STATS_SIZE_PER_GROUP]);
-
+/**
+ * @brief Selects which statistics of a runtime group are emitted into the trace.
+ * @param metrics_to_report Names of the statistics to emit.
+ * @param num_metrics Number of names, or ENABLE_ALL_METRICS to emit them all.
+ * @param group Runtime group the names refer to.
+ * @return Number of selected statistics, or -1 if the group is not available.
+ */
 int xtr_stats_set_metrics_to_report(char **metrics_to_report, int num_metrics, enum stats_group group);
 
+/**
+ * @brief Returns the ids and descriptions of every runtime, indexed by 'enum stats_group'.
+ * @return Description table; disabled runtimes have a NULL entry.
+ */
 stats_info_t **xtr_stats_get_description_table(void);
 
-void xtr_stats_subtract (int threadid, xtr_stats_t **minuend, xtr_stats_t **subtrahend, xtr_stats_t **destination );
+/**
+ * @brief Stores minuend - subtrahend into destination.
+ * @param minuend Statistics object to subtract from.
+ * @param subtrahend Statistics object to subtract.
+ * @param destination Statistics object where the result is stored.
+ */
+void xtr_stats_subtract (xtr_stats_t *minuend, xtr_stats_t *subtrahend, xtr_stats_t *destination);
 
-void xtr_stats_free (xtr_stats_t **stats );
+/**
+ * @brief Releases a statistics object created by this module.
+ * @param stats Statistics object to release.
+ */
+void xtr_stats_free (xtr_stats_t *stats);
 
-void xtr_stats_finalize();
+/**
+ * @brief Releases the live statistics of every thread.
+ * @note Call it only when no thread updates the statistics anymore.
+ */
+void xtr_stats_finalize (void);
 
-void xtr_print_debug_stats ( int tid );
+/**
+ * @brief Prints the MPI and OpenMP statistics of stats_obj for debugging.
+ * @param stats_obj Statistics object to print.
+ */
+void xtr_print_debug_stats (xtr_stats_t *stats_obj);

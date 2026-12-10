@@ -35,57 +35,64 @@
 
 /**
  * This files manages the runtime statistics reported in burst mode.
- * To add a new runtime statistic provide the functions listed in "stats_vtable_st (stas_module.h)",
- *   define a new group in 'enum stats_group'(stas_module.h) and add another entry in "stats_vtable_st virtual_table" below.
+ * To add a new runtime statistic provide the functions listed in "stats_vtable_st (stats_module.h)",
+ *   define a new group in 'enum stats_group'(stats_types.h) and add another entry in "stats_vtable_st virtual_table" below.
  * 
- * This module stores the statistics of all the runtimes in 'RuntimeStats'
- * And their descriptions in 'RuntimeDescriptions' this is a type and a label for each statistic
+ * Each runtime keeps the live statistics of every thread in a thread-local object,
+ * so the update routines called from the wrappers do not index any shared table.
+ * This module only handles snapshots of those objects ('xtr_stats_t'), which hold
+ * one slot per runtime. A slot is NULL when that runtime's statistics are disabled.
  * 
- * Most of the rotines requiere an array of statistic objects as a parameter 
- * and a "count" argument indicating the number of elements in the array:
- * xtr_stats_t **stats_obj
- * This is an array of runtime statistics. each element of this array
- * stores the statistics of a single runtime (see definition in header file)
+ * The descriptions of the statistics of each runtime are stored in 'runtime_descriptions',
+ * this is a type and a label for each statistic.
 */
 
 /**
- * This variable stores the acumulation of all the runtime statistics
- * since the begining of the execution
+ * Descriptions of the statistics of each enabled runtime, indexed by 'enum stats_group'.
 */
-xtr_stats_t *RuntimeStats[NUM_STATS_GROUPS] = {0};
-stats_info_t *RuntimeDescriptions[NUM_STATS_GROUPS] = {0};
+static stats_info_t *runtime_descriptions[NUM_STATS_GROUPS] = {0};
 
+/**
+ * TRUE for the runtimes whose statistics have been initialized.
+ */
+static int stats_group_enabled[NUM_STATS_GROUPS] = {0};
 
 /*
   virtual table to achieve polymorphisim
 */
-stats_vtable_st virtual_table [NUM_STATS_GROUPS] = 
+static stats_vtable_st virtual_table [NUM_STATS_GROUPS] =
 {
 #if defined(NEW_OMP_SUPPORT)
 	[OMP_STATS_GROUP] =
 	{
+		.new = xtr_stats_OMP_new,
 		.reset = xtr_stats_OMP_reset,
 		.copyto = xtr_stats_OMP_copy,
-		.dup = xtr_stats_OMP_dup,
+		.copy_current_stats = xtr_stats_OMP_copy_current_stats,
+		.dup_current_stats = xtr_stats_OMP_dup_current_stats,
 		.subtract = xtr_stats_OMP_subtract,
 		.get_positive_values_and_ids = xtr_stats_OMP_get_positive_values,
 		.get_ids_and_descriptions = xtr_stats_OMP_get_types_and_descriptions,
-		.realloc = xtr_stats_OMP_realloc,
+		.change_num_threads = xtr_stats_OMP_change_num_threads,
 		.free = xtr_stats_OMP_free,
+		.finalize = xtr_stats_OMP_finalize,
 		.nevents = OMP_BURST_STATS_COUNT,
 	},
 #endif
 #if defined(MPI_SUPPORT)
 	[MPI_STATS_GROUP] =
 	{
+		.new = xtr_stats_MPI_new,
 		.reset = xtr_stats_MPI_reset,
 		.copyto = xtr_stats_MPI_copy,
-		.dup = xtr_stats_MPI_dup,
+		.copy_current_stats = xtr_stats_MPI_copy_current_stats,
+		.dup_current_stats = xtr_stats_MPI_dup_current_stats,
 		.subtract = xtr_stats_MPI_subtract,
 		.get_positive_values_and_ids = xtr_stats_MPI_get_positive_values,
 		.get_ids_and_descriptions = xtr_stats_MPI_get_types_and_descriptions,
-		.realloc = xtr_stats_MPI_realloc,
+		.change_num_threads = xtr_stats_MPI_change_num_threads,
 		.free = xtr_stats_MPI_free,
+		.finalize = xtr_stats_MPI_finalize,
 		.nevents = MPI_BURST_STATS_COUNT,
 	}
 #endif
@@ -95,107 +102,85 @@ stats_vtable_st virtual_table [NUM_STATS_GROUPS] =
  * @brief Initializes runtime statistics for OpenMP and MPI if they are enabled and not already initialized.
  * 
  * This function checks if tracing of OpenMP and MPI statistics is enabled. If so, and if the respective
- * runtime statistics are not already initialized, it initializes them.
- *
- * @return xtr_stats_st** Pointer to the array of runtime statistics objects. The arraay will have a NULL in the place of a disabled runtime
- *
- * @note The caller must ensure that the return value is handled appropriately
+ * runtime statistics are not already initialized, it initializes them. Each thread creates its own
+ * live statistics the first time it uses them.
  */
-xtr_stats_t ** xtr_stats_initialize( void )
+void xtr_stats_initialize (void)
 {
 #if defined(NEW_OMP_SUPPORT)
-	if (TRACING_OMP_STATISTICS && RuntimeStats[OMP_STATS_GROUP] == NULL)
+	if (TRACING_OMP_STATISTICS && !stats_group_enabled[OMP_STATS_GROUP])
 	{
-		RuntimeStats[OMP_STATS_GROUP] = xtr_stats_OMP_init();
-		RuntimeDescriptions[OMP_STATS_GROUP] =  virtual_table[OMP_STATS_GROUP].get_ids_and_descriptions();
+		xtr_stats_OMP_init();
+		runtime_descriptions[OMP_STATS_GROUP] = virtual_table[OMP_STATS_GROUP].get_ids_and_descriptions();
+		stats_group_enabled[OMP_STATS_GROUP] = TRUE;
 	}
 #endif
 #if defined(MPI_SUPPORT)
-	if (TRACING_MPI_STATISTICS && RuntimeStats[MPI_STATS_GROUP] == NULL)
+	if (TRACING_MPI_STATISTICS && !stats_group_enabled[MPI_STATS_GROUP])
 	{
-		RuntimeStats[MPI_STATS_GROUP] = xtr_stats_MPI_init();
-		RuntimeDescriptions[MPI_STATS_GROUP] = virtual_table[MPI_STATS_GROUP].get_ids_and_descriptions();
+		xtr_stats_MPI_init();
+		runtime_descriptions[MPI_STATS_GROUP] = virtual_table[MPI_STATS_GROUP].get_ids_and_descriptions();
+		stats_group_enabled[MPI_STATS_GROUP] = TRUE;
 	}
 #endif
-
-	return RuntimeStats;
 }
 
 /**
- * @brief Reallocates resources for an array of statistics objects for a new number of threads.
+ * @brief Reallocates the statistic module resources for a new number of threads.
  * 
- * This function reallocates the resources of each statistics object in the provided array
- * to accommodate a new number of threads.
+ * Grows the per-thread registry of every enabled runtime. The per-thread objects
+ * themselves are created lazily by each thread.
  *
- * @param stats Pointer to the array of statistics objects to be reallocated.
  * @param new_num_threads The new number of threads to allocate resources for.
- *
- * @note The caller must ensure that `stats` is a valid pointer to an array of statistics objects.
  */
-void xtr_stats_realloc (xtr_stats_t **stats, int new_num_threads)
+void xtr_stats_change_num_threads (int new_num_threads)
 {
 	for(int i =0; i<NUM_STATS_GROUPS; ++i)
 	{
-		if(stats[i] != NULL)
+		if (stats_group_enabled[i])
 		{
-			virtual_table[stats[i]->category].realloc( stats[i], new_num_threads );
+			virtual_table[i].change_num_threads(new_num_threads);
 		}
 	}
 }
 
 /**
- * @brief reallocates the statistic module resources for a new number of threads.
- * 
- * This function reallocates resources for the runtime statistics objects to accommodate a new number of threads.
- *
- * @param new_num_threads The new number of threads to allocate resources for.
- * @note This operation is not thread safe
- */
-void xtr_stats_change_nthreads(int new_num_threads)
-{
-	xtr_stats_realloc(RuntimeStats, new_num_threads);
-}
-
-/**
- * @brief Resets an array of statistics objects.
+ * @brief Resets a statistics object.
  * 
  * This function sets every statistics field to zero in the given object.
  *
- * @param stats_obj Pointer to the array of statistics objects to be reset.
- *
- * @note The caller must ensure that `stats_obj` is a valid pointer to an array of statistics objects and that `count` is the correct number of elements in the array.
+ * @param stats_obj Pointer to the statistics object to be reset.
  */
-void xtr_stats_reset(xtr_stats_t **stats_obj)
+void xtr_stats_reset (xtr_stats_t *stats_obj)
 {
 	for (int i=0; i<NUM_STATS_GROUPS; ++i)
 	{
-		if (stats_obj[i] != NULL)
-			virtual_table[stats_obj[i]->category].reset(THREADID, stats_obj[i]);
+		if (stats_obj->slots[i] != NULL)
+		{
+			virtual_table[i].reset(stats_obj->slots[i]);
+		}
 	}
 }
 
 /**
- * @brief Duplicates an array of statistics objects.
+ * @brief Creates a snapshot of the calling thread's live statistics.
  * 
- * This function creates a duplicate of an array of statistics objects, copying
- * each non-null statistics object using the appropriate duplication function
- * from a virtual table.
+ * Allocates one slot for every enabled runtime and copies into it the
+ * current statistics of the calling thread.
  *
- * @param stats_obj Pointer to the array of statistics objects to duplicate.
- * @return xtr_stats_st** A pointer to the newly duplicated array of statistics objects.
+ * @return xtr_stats_t* A pointer to the newly created statistics object.
  *
- * @note The caller is responsible for freeing the memory allocated for the new array of statistics 
- * objects by calling * xtr_stats_free
+ * @note The caller is responsible for freeing the returned object by calling xtr_stats_free
  */
-xtr_stats_t **xtr_stats_dup(xtr_stats_t **stats_obj)
+xtr_stats_t *xtr_stats_dup_current_stats (void)
 {
-	xtr_stats_t **new_obj = xmalloc_and_zero(sizeof(xtr_stats_t *) * NUM_STATS_GROUPS);
+	xtr_stats_t *new_obj = xmalloc_and_zero(sizeof(xtr_stats_t));
 
 	for (int i=0; i<NUM_STATS_GROUPS; ++i)
 	{
-		if (stats_obj[i] != NULL)
+		if (stats_group_enabled[i])
 		{
-			new_obj[stats_obj[i]->category] = virtual_table[stats_obj[i]->category].dup(stats_obj[i]);
+			new_obj->slots[i] = virtual_table[i].dup_current_stats();
 		}
 	}
 
@@ -203,69 +188,60 @@ xtr_stats_t **xtr_stats_dup(xtr_stats_t **stats_obj)
 }
 
 /**
- * @brief Copies statistics data from one array of statistics objects to another.
+ * @brief Copies statistics data from one statistics object to another.
  * 
- * This function copies the data from each statistics object in the source array (`stats_obj_from`)
- * to the corresponding statistics object in the destination array (`stats_obj_to`).
- * The copy operation is performed only if both the source and destination statistics objects are non-null
- * and belong to the same category.
+ * The copy is performed only for the runtimes present in both objects.
  *
- * @param stats_obj_from Pointer to the array of source statistics objects.
- * @param stats_obj_to Pointer to the array of destination statistics objects.
- *
- * @note The caller must ensure that `stats_obj_from` and `stats_obj_to` are valid pointers to arrays of statistics objects and that `count` is the correct number of elements in the arrays.
+ * @param stats_obj_from Pointer to the source statistics object.
+ * @param stats_obj_to Pointer to the destination statistics object.
  */
-void xtr_stats_copyto(xtr_stats_t **stats_obj_from, xtr_stats_t **stats_obj_to)
+void xtr_stats_copyto (xtr_stats_t *stats_obj_from, xtr_stats_t *stats_obj_to)
 {
 	for (int i=0; i<NUM_STATS_GROUPS; ++i)
 	{
-		if (stats_obj_from[i] != NULL && stats_obj_to[i] != NULL && stats_obj_from[i]->category == stats_obj_to[i]->category)
+		if (stats_obj_from->slots[i] != NULL && stats_obj_to->slots[i] != NULL)
 		{
-			virtual_table[stats_obj_from[i]->category].copyto(THREADID, stats_obj_from[i], stats_obj_to[i]);
+			virtual_table[i].copyto(stats_obj_from->slots[i], stats_obj_to->slots[i]);
 		}
 	}
 }
 
 /**
- * @brief Retrieves the category of a given statistics object.
+ * @brief Copies the calling thread's live statistics into a statistics object.
  * 
- * This function returns the category of the specified statistics object. If the
- * statistics object is `NULL`, it returns `WRONG_STATS_GROUP`.
- *
- * @param stats_obj Pointer to the statistics object whose category is to be retrieved.
- * @return int The category of the statistics object (MPI_STATS_GROUP,
- * OMP_STATS_GROUP), or `WRONG_STATS_GROUP` if the object is `NULL`.
+ * @param stats_obj_to Pointer to the destination statistics object.
  */
-int xtr_stats_get_category(xtr_stats_t * stats_obj)
+void xtr_stats_copy_current_stats (xtr_stats_t *stats_obj_to)
 {
-  return ((stats_obj != NULL ) ? stats_obj->category : WRONG_STATS_GROUP);
+	for (int i = 0; i < NUM_STATS_GROUPS; ++i)
+	{
+		if (stats_obj_to->slots[i] != NULL)
+		{
+			virtual_table[i].copy_current_stats(stats_obj_to->slots[i]);
+		}
+	}
 }
 
 /**
- * @brief Retrieves positive values statistics and their types from an array of statistics objects.
+ * @brief Retrieves positive values statistics and their types from a statistics object.
  * 
- * This function iterates through an array of statistics objects, retrieves positive values and their corresponding types,
- * and stores them in the provided output arrays. The total number of positive values retrieved is stored in `out_size`.
+ * This function iterates through the runtimes of a statistics object, retrieves positive values and their
+ * corresponding types, and stores them in the provided output arrays.
  *
- * @param count The number of statistics objects in the array.
- * @param stats_obj Pointer to the array of statistics objects.
- * @param out_ids Pointer to the array where the types of positive values will be stored.
- * @param out_value Pointer to the array where the positive values will be stored.
- * @param out_size Pointer to an integer where the total number of positive values will be stored.
- * @param threadid The ID of the current thread to whom retrieve and perform the operation.
- *
- * @return int The total number of positive values retrieved.
+ * @param stats_obj Pointer to the statistics object.
+ * @param out_num Array where the number of positive values of each runtime will be stored.
+ * @param out_ids Array where the types of positive values will be stored.
+ * @param out_values Array where the positive values will be stored.
  * 
  * @note Reports only positive values to avoid constantly dumping events with value 0 in spawn threads where no MPI is executed
- * @note The caller must ensure that `stats_obj`, `out_ids`, and `out_value` are valid pointers and that `count` is the correct number of elements in the `stats_obj` array.
  */
-void xtr_stats_get_values(int threadid, xtr_stats_t **stats_obj, int out_num[], INT32 out_ids[][STATS_SIZE_PER_GROUP], UINT64 out_values[][STATS_SIZE_PER_GROUP])
+void xtr_stats_get_values (xtr_stats_t *stats_obj, int out_num[], INT32 out_ids[][STATS_SIZE_PER_GROUP], UINT64 out_values[][STATS_SIZE_PER_GROUP])
 {
 	for (int i=0; i<NUM_STATS_GROUPS; ++i)
 	{
-		if (stats_obj[i] != NULL)
+		if (stats_obj->slots[i] != NULL)
 		{
-			out_num[i] = virtual_table[stats_obj[i]->category].get_positive_values_and_ids(threadid, stats_obj[i], out_ids[i], out_values[i]);
+			out_num[i] = virtual_table[i].get_positive_values_and_ids(stats_obj->slots[i], out_ids[i], out_values[i]);
 		}
 	}
 }
@@ -355,7 +331,7 @@ int xtr_stats_set_metrics_to_report(char **metrics_to_report, int num_metrics, e
  * @brief Retrieves the statistics ids and descriptions for all loaded statistics objects.
  * 
  * This function retrieves the IDs and descriptions for the enabled runtime statistics objects
- * Returning the addess of the array that holds them 'RuntimeDescriptions'
+ * Returning the addess of the array that holds them 'runtime_descriptions'
  * Each position on the array corresponds to a specific runtime object description
  * see (stats_types.h) ,'OMP_stats_info' and 'MPI_stats_info' in 'omp_stats.c' and 'mpi_stats.c'
  * both of them have a terminating element that has the values {-1, NULL}
@@ -363,92 +339,97 @@ int xtr_stats_set_metrics_to_report(char **metrics_to_report, int num_metrics, e
  * id and description.
  *
  * @return The Address of the description table of the runtime statistics
- * 
  */
 stats_info_t **xtr_stats_get_description_table(void)
 {
-	return RuntimeDescriptions;
+	return runtime_descriptions;
 }
 
 /**
- * @brief Subtracts one array of statistics objects from another and stores the result in a destination array.
+ * @brief Subtracts one statistics object from another and stores the result in a destination object.
  * 
- * This function performs element-wise subtraction of statistics objects in the `subtrahend` array from the corresponding
- * statistics objects in the `minuend` array, and stores the result in the `destination` array.
- * The subtraction operation is performed only if all three statistics objects (minuend, subtrahend, and destination) are non-null
- * and belong to the same category.
+ * The subtraction is performed only for the runtimes present in all three objects.
  *
- * @param count The number of statistics objects in the arrays.
- * @param minuend Pointer to the array of minuend statistics objects (from which values are subtracted).
- * @param subtrahend Pointer to the array of subtrahend statistics objects (which are subtracted).
- * @param destination Pointer to the array where the results of the subtraction are stored.
- * @param threadid The ID of the thread to which retrieve its statistics and perform the operation.
+ * @param minuend Pointer to the minuend statistics object (from which values are subtracted).
+ * @param subtrahend Pointer to the subtrahend statistics object (which is subtracted).
+ * @param destination Pointer to the statistics object where the result is stored.
  *
- * The function performs the following operations:
- * - Iterates over each statistics object up to the specified count.
- * - For each set of minuend, subtrahend, and destination statistics objects:
- *   - Checks if all three statistics objects are non-null.
- *   - Checks if the categories of the minuend and subtrahend statistics objects match.
- *   - Uses the category to select the appropriate subtraction function from the virtual table.
- *   - Calls the subtraction function with the minuend, subtrahend, and destination statistics objects and the specified thread ID.
- *
- * @note The routine is not thread safe
- * @note The caller must ensure that `minuend`, `subtrahend`, and `destination` are valid pointers to arrays of statistics objects and that `count` is the correct number of elements in the arrays.
+ * @note destination may be the same object as minuend or subtrahend.
  */
-void xtr_stats_subtract (int threadid, xtr_stats_t **minuend, xtr_stats_t **subtrahend, xtr_stats_t **destination)
+void xtr_stats_subtract (xtr_stats_t *minuend, xtr_stats_t *subtrahend, xtr_stats_t *destination)
 {
 	for (int i = 0; i< NUM_STATS_GROUPS; ++i)
 	{
-		if(minuend[i] != NULL && subtrahend[i] != NULL && destination[i] != NULL && minuend[i]->category == subtrahend[i]->category)
-			virtual_table[minuend[i]->category].subtract(threadid, minuend[i], subtrahend[i], destination[i]);
+		if (minuend->slots[i] != NULL && subtrahend->slots[i] != NULL && destination->slots[i] != NULL)
+		{
+			virtual_table[i].subtract(minuend->slots[i], subtrahend->slots[i], destination->slots[i]);
+		}
 	}
 }
 
 /**
- * @brief Frees memory allocated for an array of statistics objects.
+ * @brief Frees a statistics object.
  * 
- * This function deallocates memory for each statistics object in the provided array.
+ * This function deallocates the slot of each runtime and the object itself.
  *
- * @param count The number of statistics objects in the array.
- * @param stats Pointer to the array of statistics objects to be freed.
+ * @param stats Pointer to the statistics object to be freed.
  * 
- * @note The caller must ensure that the statistics objects are no longer needed before calling this function.
+ * @note The caller must ensure that the statistics object is no longer needed before calling this function.
  */
-void xtr_stats_free (xtr_stats_t **stats)
+void xtr_stats_free (xtr_stats_t *stats)
 {
+	if (stats == NULL)
+		return;
+
 	for (int i =0; i<NUM_STATS_GROUPS; ++i)
 	{
-		if(stats[i] != NULL) virtual_table[stats[i]->category].free ( stats[i] );
+		if (stats->slots[i] != NULL)
+		{
+			virtual_table[i].free(stats->slots[i]);
+		}
 	}
+	xfree(stats);
 }
 
 /**
  * @brief Finalizes and releases resources allocated for runtime statistics module
  * 
- * This function deallocates memory and finalizes the runtime statistics objects.
+ * This function deallocates the live statistics of every thread.
  *
- * @note The caller must ensure that the runtime statistics objects are no longer needed before calling this function.
+ * @note The caller must ensure that no thread updates the runtime statistics after calling this function.
  */
-void xtr_stats_finalize()
+void xtr_stats_finalize (void)
 {
-	xtr_stats_free(RuntimeStats);
+	for (int i = 0; i < NUM_STATS_GROUPS; ++i)
+	{
+		if (stats_group_enabled[i])
+		{
+			virtual_table[i].finalize();
+			runtime_descriptions[i] = NULL;
+			stats_group_enabled[i] = FALSE;
+		}
+	}
 }
 
 /**
- * @brief Prints debug statistics for the specified thread.
+ * @brief Prints debug statistics of a statistics object.
  * 
- * This function prints debug statistics for the specified thread if tracing of MPI or OpenMP statistics is enabled.
+ * This function prints the statistics of the enabled runtimes present in stats_obj.
  *
- * @param tid The ID of the thread for which debug statistics are printed.
+ * @param stats_obj Pointer to the statistics object to print.
  */
-void xtr_print_debug_stats ( int tid )
+void xtr_print_debug_stats (xtr_stats_t *stats_obj)
 {
 #if defined(MPI_SUPPORT)
-	if (TRACING_MPI_STATISTICS)
-  		xtr_print_debug_mpi_stats(tid);
+	if (TRACING_MPI_STATISTICS && stats_obj->slots[MPI_STATS_GROUP] != NULL)
+	{
+		xtr_print_debug_mpi_stats(stats_obj->slots[MPI_STATS_GROUP]);
+	}
 #endif
 #if defined(NEW_OMP_SUPPORT)
-	if (TRACING_OMP_STATISTICS)
-	  xtr_print_debug_omp_stats(tid);
+	if (TRACING_OMP_STATISTICS && stats_obj->slots[OMP_STATS_GROUP] != NULL)
+	{
+		xtr_print_debug_omp_stats(stats_obj->slots[OMP_STATS_GROUP]);
+	}
 #endif
 }

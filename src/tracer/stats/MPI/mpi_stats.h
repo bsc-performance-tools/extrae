@@ -83,32 +83,35 @@ typedef struct stats_mpi_thread_data
 } stats_mpi_thread_data_t;
 
 /**
- * Statistic object, first field is  'xtr_stats_t' as required by the stats manager.
+ * Statistic object, first field is 'xtr_runtime_stats_t' as required by the stats manager.
+ * 'common_stats_field.data' points to the 'stats_mpi_thread_data_t' of a single thread.
  */
 typedef struct xtr_MPI_stats
 {
-  xtr_stats_t common_stats_field; // Common statistics fields required by the stats manager
-  unsigned int size;              // Number of elements in 'common_stats_fields' and 'open_regions_stack' (used for memory allocation)
-  int world_size;                 // Number of ranks in MPI_COMM_WORLD
+  xtr_runtime_stats_t common_stats_field; // Common statistics fields required by the stats manager
+  int world_size;                         // Number of ranks in MPI_COMM_WORLD (length of the partner vectors)
 } xtr_MPI_stats_t;
 
 
-void *xtr_stats_MPI_init( void );
-void xtr_stats_MPI_realloc( xtr_stats_t *stats, unsigned int new_num_threads );
-void xtr_stats_MPI_reset( unsigned int threadid, xtr_stats_t *stats ) ;
-xtr_stats_t *xtr_stats_MPI_dup ( xtr_stats_t *stats );
-void xtr_stats_MPI_copy( unsigned int threadid, xtr_stats_t *stats_origin, xtr_stats_t *stats_destination );
-void xtr_stats_MPI_subtract( unsigned int threadid, xtr_stats_t *stats, xtr_stats_t *subtrahend, xtr_stats_t *destination );
-unsigned int xtr_stats_MPI_get_values( unsigned int threadid, xtr_stats_t * stats, INT32 *out_statistic_type, UINT64 *out_values );
-unsigned int xtr_stats_MPI_get_positive_values( unsigned int threadid, xtr_stats_t *stats, INT32 *out_statistic_type, UINT64 *out_values );
+void xtr_stats_MPI_init( void );
+void xtr_stats_MPI_change_num_threads( int new_num_threads );
+xtr_runtime_stats_t *xtr_stats_MPI_new( void );
+void xtr_stats_MPI_reset( xtr_runtime_stats_t *stats );
+xtr_runtime_stats_t *xtr_stats_MPI_dup_current_stats( void );
+void xtr_stats_MPI_copy( xtr_runtime_stats_t *stats_origin, xtr_runtime_stats_t *stats_destination );
+void xtr_stats_MPI_copy_current_stats( xtr_runtime_stats_t *stats_destination );
+void xtr_stats_MPI_subtract( xtr_runtime_stats_t *minuend, xtr_runtime_stats_t *subtrahend, xtr_runtime_stats_t *destination );
+unsigned int xtr_stats_MPI_get_values( xtr_runtime_stats_t *stats, INT32 *out_statistic_type, UINT64 *out_values );
+unsigned int xtr_stats_MPI_get_positive_values( xtr_runtime_stats_t *stats, INT32 *out_statistic_type, UINT64 *out_values );
 stats_info_t *xtr_stats_MPI_get_types_and_descriptions( void );
 
 void _xtr_stats_MPI_update_P2P( UINT64 begin_time, UINT64 end_time, int partner, int input_size, int output_size );
 void _xtr_stats_MPI_update_collective( UINT64 begin_time, UINT64 end_time, int input_size, int output_size, int comm_size );
 void _xtr_stats_MPI_update_other( UINT64 begin_time, UINT64 end_time );
 
-void xtr_stats_MPI_free ( xtr_stats_t * mpi_stats );
-void xtr_print_debug_mpi_stats ( unsigned int threadid );
+void xtr_stats_MPI_free( xtr_runtime_stats_t *stats );
+void xtr_stats_MPI_finalize( void );
+void xtr_print_debug_mpi_stats( xtr_runtime_stats_t *stats );
 
 #if defined(HAVE_BURST)
 # define xtr_stats_MPI_update_P2P(...) _xtr_stats_MPI_update_P2P(__VA_ARGS__)

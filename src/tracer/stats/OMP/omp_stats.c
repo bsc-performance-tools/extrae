@@ -22,6 +22,7 @@
  *                                 ---------                                 *
  *   Barcelona Supercomputing Center - Centro Nacional de Supercomputacion   *
 \*****************************************************************************/
+#include <pthread.h>
 #include <stdlib.h>
 #include <stdio.h>
 #include <string.h>
@@ -30,6 +31,7 @@
 #include "common.h"
 #include "change_mode.h"
 #include "omp_utils.h"
+#include "taskid.h"
 #include "threadid.h"
 #include "xalloc.h"
 #include "wrapper.h"
@@ -60,10 +62,56 @@ static stats_info_t OMP_stats_info[] = {
 	[OMP_BURST_STATS_COUNT] = { -1, NULL, NULL, FALSE }
 };
 
-xtr_OpenMP_stats_t * OpenMP_stats = NULL;
+/**
+ * Registry with the live statistics object of every thread, indexed by thread id.
+ * It is only accessed when a thread creates its object, when the number of threads
+ * grows and at finalization, always holding 'omp_stats_global_mtx'.
+ */
+static xtr_OpenMP_stats_t **omp_stats_global = NULL;
+static unsigned int omp_stats_global_size = 0;
+static pthread_mutex_t omp_stats_global_mtx = PTHREAD_MUTEX_INITIALIZER;
 
-xtr_OpenMP_stats_t * xtr_omp_stats_new( int iscopy );
-stats_omp_thread_data_t *xtr_get_omp_stats_data( xtr_OpenMP_stats_t * omp_stats , unsigned int threadid);
+/**
+ * Cache of the live statistics of the calling thread, that is, its entry in 'omp_stats_global'.
+ * The statistics belong to the thread id, which may move to another OS thread
+ * (OpenMP team ids), so the cache is only valid for 'omp_stats_tls_threadid'.
+ */
+static __thread xtr_OpenMP_stats_t *omp_stats_tls = NULL;
+static __thread unsigned int omp_stats_tls_threadid = 0;
+
+/**
+ * @brief Returns the live statistics of the calling thread, creating them on first use.
+ *
+ * The live statistics own the stack that tracks the nested regions of the thread.
+ *
+ * @return xtr_OpenMP_stats_t* The calling thread's statistics, or NULL if the module is not
+ *         initialized or the registry does not cover the calling thread yet.
+ */
+static xtr_OpenMP_stats_t *xtr_stats_OMP_get_thread_stats(void)
+{
+  unsigned int threadid = THREADID;
+
+  if (omp_stats_tls == NULL || omp_stats_tls_threadid != threadid)
+  {
+    xtr_OpenMP_stats_t *thread_stats = NULL;
+
+    pthread_mutex_lock(&omp_stats_global_mtx);
+    if (omp_stats_global != NULL && threadid < omp_stats_global_size)
+    {
+      if (omp_stats_global[threadid] == NULL)
+      {
+        omp_stats_global[threadid] = (xtr_OpenMP_stats_t *)xtr_stats_OMP_new();
+        omp_stats_global[threadid]->open_regions_stack = newStack();
+      }
+      thread_stats = omp_stats_global[threadid];
+    }
+    pthread_mutex_unlock(&omp_stats_global_mtx);
+
+    omp_stats_tls = thread_stats;
+    omp_stats_tls_threadid = threadid;
+  }
+  return omp_stats_tls;
+}
 
 /**
  * @brief Returns whether the statistic 'id' has been selected to be emitted.
@@ -75,107 +123,73 @@ static inline int omp_stats_is_reported(int id)
 
 /**
  * @brief Initializes OpenMP statistics.
- * 
- * This function initializes OpenMP statistics by creating a new OpenMP statistics object in which 
- *   it will store all the statistics regarding OpenMP during the execution.
  *
- * @return void* Pointer to the newly initialized OpenMP statistics object.
- *
- * @note The caller must handle the returned pointer appropriately, ensuring proper cleanup if needed.
+ * Allocates the registry that holds the live statistics of every thread.
+ * Each thread creates its own statistics object the first time it uses it.
  */
-void *xtr_stats_OMP_init( void )
+void xtr_stats_OMP_init( void )
 {
-  OpenMP_stats = xtr_omp_stats_new(0);
-  return OpenMP_stats;
+  pthread_mutex_lock(&omp_stats_global_mtx);
+  if (omp_stats_global == NULL)
+  {
+    omp_stats_global_size = Backend_getMaximumOfThreads();
+    omp_stats_global = xmalloc_and_zero(sizeof(xtr_OpenMP_stats_t *) * omp_stats_global_size);
+  }
+  pthread_mutex_unlock(&omp_stats_global_mtx);
 }
 
 /**
  * @brief Creates a new OpenMP statistics object.
  * 
- * This function allocates memory and initializes a new OpenMP statistics object.
+ * This function allocates memory and initializes the OpenMP statistics of a single thread.
+ * The region stack is not allocated, since only the live statistics of a thread use it.
  *
- * @param iscopy Flag indicating whether the object will be used to store copies.
- * @return xtr_OpenMP_stats_t* Pointer to the newly created OpenMP statistics object.
+ * @return xtr_runtime_stats_t* Pointer to the newly created OpenMP statistics object.
  *
- * @note The routine skips some memory allocations from variables that wont be used if the object will only store copies.
- * @note The caller must handle the returned pointer appropriately, ensuring proper cleanup if needed.
+ * @note The caller must release the returned object with xtr_stats_OMP_free.
  */
-xtr_OpenMP_stats_t * xtr_omp_stats_new( int iscopy )
+xtr_runtime_stats_t *xtr_stats_OMP_new( void )
 {
 	xtr_OpenMP_stats_t * omp_stats = xmalloc_and_zero( sizeof(xtr_OpenMP_stats_t) );
-	omp_stats->size = Backend_getMaximumOfThreads();
-
-	if (omp_stats == NULL)
-	{
-		fprintf (stderr, PACKAGE_NAME": Error! Unable to get memory for MPI Stats");
-		exit(-1);
-	}
 
   omp_stats->common_stats_fields.category = OMP_STATS_GROUP;
-  omp_stats->common_stats_fields.data = xmalloc_and_zero ( sizeof(stats_omp_thread_data_t ) * omp_stats->size );
+  omp_stats->common_stats_fields.data = xmalloc_and_zero(sizeof(stats_omp_thread_data_t));
+  omp_stats->open_regions_stack = NULL;
 
-  if(!iscopy)
-  {
-    omp_stats->open_regions_stack = xmalloc_and_zero ( sizeof(struct stack *) * omp_stats->size );
-
-    for (unsigned int i = 0; i<omp_stats->size; ++i)
-    {
-      (omp_stats->open_regions_stack)[i] = newStack();
-    }
-  }
-
-	return omp_stats;
+  return (xtr_runtime_stats_t *)omp_stats;
 }
 
 /**
- * @brief Reallocates resources for an OpenMP statistics object.
+ * @brief Grows the registry of per-thread OpenMP statistics to accommodate a new number of threads.
  * 
- * This function reallocates resources for an OpenMP statistics object to accommodate a new number of threads.
+ * Only the registry grows; the new threads create their statistics objects on first use.
  *
- * @param omp_stats Pointer to the OpenMP statistics object to be reallocated.
  * @param new_num_threads The new number of threads to allocate resources for.
- * 
- * @note The caller must ensure that the OpenMP statistics object pointer is valid.
  */
-void xtr_stats_OMP_realloc( xtr_stats_t *stats, unsigned int new_num_threads )
+void xtr_stats_OMP_change_num_threads( int new_num_threads )
 {
-  xtr_OpenMP_stats_t *omp_stats = (xtr_OpenMP_stats_t *)stats;
-  if(new_num_threads <= omp_stats->size || !TRACING_OMP_STATISTICS)
-    return;
-
-  if ( omp_stats != NULL )
+  pthread_mutex_lock(&omp_stats_global_mtx);
+  if (omp_stats_global != NULL && new_num_threads > 0 && (unsigned int)new_num_threads > omp_stats_global_size)
   {
-    if(omp_stats->common_stats_fields.category == OMP_STATS_GROUP)
-    {
-      omp_stats->common_stats_fields.data = xrealloc(omp_stats->common_stats_fields.data, sizeof(stats_omp_thread_data_t ) * new_num_threads);
-      memset(&((stats_omp_thread_data_t *)(omp_stats->common_stats_fields.data))[omp_stats->size], 0, (new_num_threads-omp_stats->size) * sizeof(stats_omp_thread_data_t));
-
-      omp_stats->open_regions_stack = xrealloc(omp_stats->open_regions_stack, sizeof(struct stack *) * new_num_threads);
-      for (unsigned int i = omp_stats->size; i<new_num_threads; ++i)
-      {
-        omp_stats->open_regions_stack[i] = newStack();
-      }
-      omp_stats->size = new_num_threads;
-    }
+    omp_stats_global = xrealloc(omp_stats_global, sizeof(xtr_OpenMP_stats_t *) * new_num_threads);
+    memset(&omp_stats_global[omp_stats_global_size], 0, (new_num_threads - omp_stats_global_size) * sizeof(xtr_OpenMP_stats_t *));
+    omp_stats_global_size = new_num_threads;
   }
+  pthread_mutex_unlock(&omp_stats_global_mtx);
 }
 
 /**
- * @brief Resets OpenMP statistics for a specific thread.
+ * @brief Resets an OpenMP statistics object.
  * 
- * This function resets OpenMP statistics for a specific thread by zeroing out all the statistics values.
+ * This function zeroes out all the statistics values of the object.
  *
- * @param omp_stats Pointer to the OpenMP statistics object.
- * @param threadid The ID of the thread.
- *
- * @note The caller must ensure the validity of the OpenMP statistics object pointer and the thread ID.
+ * @param stats Pointer to the OpenMP statistics object.
  */
-void xtr_stats_OMP_reset(unsigned int threadid, xtr_stats_t *stats)
+void xtr_stats_OMP_reset( xtr_runtime_stats_t *stats )
 {
   if(TRACING_OMP_STATISTICS)
   {
-    xtr_OpenMP_stats_t *omp_stats = (xtr_OpenMP_stats_t *)stats;
-    stats_omp_thread_data_t *origin_data = xtr_get_omp_stats_data(omp_stats, threadid);
+    stats_omp_thread_data_t *origin_data = stats->data;
     if(origin_data != NULL)
     {
       origin_data->elapsed_time[RUNNING] = 0;
@@ -194,54 +208,36 @@ void xtr_stats_OMP_reset(unsigned int threadid, xtr_stats_t *stats)
 }
 
 /**
- * @brief Duplicates OpenMP statistics object.
+ * @brief Creates a snapshot of the calling thread's OpenMP statistics.
  * 
- * This function duplicates an OpenMP statistics object.
- * It does not copy the stacks since stacks are only used internally to count.
+ * It does not copy the stack since stacks are only used internally to count.
  *
- * @param omp_stats Pointer to the OpenMP statistics object to be duplicated.
- * @return xtr_OpenMP_stats_t* Pointer to the duplicated OpenMP statistics object, or NULL if tracing is not enabled or if the input object is NULL.
+ * @return xtr_runtime_stats_t* Pointer to the new statistics object. It is zeroed if the
+ *         calling thread has no statistics.
  *
- * @note The caller must handle the returned pointer appropriately, ensuring proper cleanup if needed.
+ * @note The caller must release the returned object with xtr_stats_OMP_free.
  */
-xtr_stats_t *xtr_stats_OMP_dup( xtr_stats_t *stats )
+xtr_runtime_stats_t *xtr_stats_OMP_dup_current_stats( void )
 {
-  xtr_OpenMP_stats_t *omp_stats = (xtr_OpenMP_stats_t *)stats;
-  xtr_OpenMP_stats_t *new_omp_stats = NULL;
-  if (TRACING_OMP_STATISTICS && omp_stats != NULL)
-  {
-    new_omp_stats = xtr_omp_stats_new(1);
-    new_omp_stats->size = omp_stats->size;
-    new_omp_stats->common_stats_fields.category = OMP_STATS_GROUP;
-    for (unsigned int i = 0; i < new_omp_stats->size; i++)
-    {
-      xtr_stats_OMP_copy(i, (xtr_stats_t *)omp_stats, (xtr_stats_t *)new_omp_stats);
-    }
-  }
-  return (xtr_stats_t *)new_omp_stats;
+  xtr_runtime_stats_t *new_omp_stats = xtr_stats_OMP_new();
+
+  xtr_stats_OMP_copy_current_stats(new_omp_stats);
+  return new_omp_stats;
 }
 
 /**
- * @brief Copies OpenMP statistics from one object to another for a specific thread.
- * 
- * This function copies OpenMP statistics from one object to another for a specific thread.
+ * @brief Copies OpenMP statistics from one object to another.
  *
  * @param stats_origin Pointer to the source OpenMP statistics object.
  * @param stats_destination Pointer to the destination OpenMP statistics object.
- * @param threadid The ID of the thread.
- *
- * @note The caller must ensure the validity of the OpenMP statistics object pointers and the thread ID.
  */
-void xtr_stats_OMP_copy(unsigned int threadid, xtr_stats_t *stats_origin, xtr_stats_t *stats_destination)
+void xtr_stats_OMP_copy( xtr_runtime_stats_t *stats_origin, xtr_runtime_stats_t *stats_destination )
 {
-  xtr_OpenMP_stats_t *omp_stats_origin = (xtr_OpenMP_stats_t *)stats_origin;
-  xtr_OpenMP_stats_t *omp_stats_destination = (xtr_OpenMP_stats_t *)stats_destination;
-
-  if( !TRACING_OMP_STATISTICS || threadid >= omp_stats_origin->size || threadid >= omp_stats_destination->size )
+  if( !TRACING_OMP_STATISTICS )
     return;
 
-  stats_omp_thread_data_t *origin_data = xtr_get_omp_stats_data(omp_stats_origin, threadid);
-  stats_omp_thread_data_t *destination_data = xtr_get_omp_stats_data(omp_stats_destination, threadid);
+  stats_omp_thread_data_t *origin_data = stats_origin->data;
+  stats_omp_thread_data_t *destination_data = stats_destination->data;
 
   if (origin_data != NULL && destination_data != NULL)
   {
@@ -249,100 +245,73 @@ void xtr_stats_OMP_copy(unsigned int threadid, xtr_stats_t *stats_origin, xtr_st
   }
 }
 
-
 /**
- * @brief Retrieves the stack of regions for a specific thread from OpenMP statistics.
+ * @brief Copies the calling thread's OpenMP statistics into a statistics object.
  * 
- * This function retrieves the stack of regions that keep track of the nested calls to the runtime.
+ * Creates the calling thread's statistics if this is its first use. The destination
+ * is zeroed if the calling thread has no statistics.
  * 
- * @param omp_stats Pointer to the OpenMP statistics object.
- * @param threadid The ID of the thread.
- * @return struct stack* Pointer to the stack of regions for the specified thread, or NULL if the object or thread is not found.
- *
- * @note The caller must ensure the validity of the OpenMP statistics object pointer and the thread ID.
+ * @param stats_destination Pointer to the destination OpenMP statistics object.
  */
-struct stack *xtr_get_regions_stack( xtr_OpenMP_stats_t *omp_stats, unsigned int threadid )
+void xtr_stats_OMP_copy_current_stats( xtr_runtime_stats_t *stats_destination )
 {
-  if(TRACING_OMP_STATISTICS && omp_stats != NULL)
-  {
-    if(omp_stats->common_stats_fields.category == OMP_STATS_GROUP)
-    {
-      return (omp_stats->open_regions_stack)[threadid];
-    }
-  }
+  xtr_OpenMP_stats_t *thread_stats = xtr_stats_OMP_get_thread_stats();
 
-  return NULL;
+  if (thread_stats != NULL)
+  {
+    xtr_stats_OMP_copy((xtr_runtime_stats_t *)thread_stats, stats_destination);
+  }
+  else
+  {
+    xtr_stats_OMP_reset(stats_destination);
+  }
 }
 
 /**
- * @brief Retrieves OpenMP statistics for a specific thread.
- * 
- * This function retrieves the statistics data for a specific thread from 'omp_stats'.
+ * @brief Subtracts OpenMP statistics of one object from another.
  *
- * @param omp_stats Pointer to the OpenMP statistics object.
- * @param threadid The ID of the thread.
- * @return stats_omp_thread_data_t* Pointer to the statistics data for the specified thread, or NULL if the object or thread is not found.
- *
- * @note The caller must ensure the validity of the OpenMP statistics object pointer and the thread ID.
- */
-stats_omp_thread_data_t *xtr_get_omp_stats_data( xtr_OpenMP_stats_t *omp_stats, unsigned int threadid )
-{
-  if(omp_stats != NULL)
-  {
-    if(omp_stats->common_stats_fields.category == OMP_STATS_GROUP)
-    {
-      return &(((stats_omp_thread_data_t *)(omp_stats->common_stats_fields.data))[threadid]);
-    }
-  }
-  return NULL;
-}
-
-/**
- * @brief Subtracts OpenMP statistics of one object from another for a specific thread.
- *
- * @param omp_stats Pointer to the OpenMP statistics object from which to subtract statistics
+ * @param minuend Pointer to the OpenMP statistics object from which to subtract statistics
  * @param subtrahend Pointer to the OpenMP statistics object to be subtracted.
  * @param destination Pointer to the destination OpenMP statistics object where the result will be stored.
- * @param threadid The ID of the thread.
  *
- * @note The caller must ensure the validity of the OpenMP statistics object pointers and the thread ID.
+ * @note Every field is read before it is written, so destination may be minuend or subtrahend.
  */
-void xtr_stats_OMP_subtract(unsigned int threadid, xtr_stats_t *stats, xtr_stats_t *subtrahend, xtr_stats_t *destination)
+void xtr_stats_OMP_subtract( xtr_runtime_stats_t *minuend, xtr_runtime_stats_t *subtrahend, xtr_runtime_stats_t *destination )
 {
   if (TRACING_OMP_STATISTICS)
   {
-    stats_omp_thread_data_t *omp_stats_data = xtr_get_omp_stats_data((xtr_OpenMP_stats_t *)stats, threadid);
-    stats_omp_thread_data_t *subtrahend_data = xtr_get_omp_stats_data((xtr_OpenMP_stats_t *)subtrahend, threadid);
-    stats_omp_thread_data_t *destination_data = xtr_get_omp_stats_data((xtr_OpenMP_stats_t *)destination, threadid);
+    stats_omp_thread_data_t *minuend_data = minuend->data;
+    stats_omp_thread_data_t *subtrahend_data = subtrahend->data;
+    stats_omp_thread_data_t *destination_data = destination->data;
 
-    if (omp_stats_data != NULL && subtrahend_data != NULL && destination_data != NULL)
+    if (minuend_data != NULL && subtrahend_data != NULL && destination_data != NULL)
     {
       for (unsigned int i=0; i< N_OMP_CATEGORIES; ++i)
       {
-        destination_data->elapsed_time[i] = omp_stats_data->elapsed_time[i] - subtrahend_data->elapsed_time[i];
-        destination_data->count[i] = omp_stats_data->count[i] - subtrahend_data->count[i];
+        destination_data->elapsed_time[i] = minuend_data->elapsed_time[i] - subtrahend_data->elapsed_time[i];
+        destination_data->count[i] = minuend_data->count[i] - subtrahend_data->count[i];
       }
     }
   }
 }
 
 /**
- * @brief Retrieves OpenMP statistics values and types for a specific thread.
+ * @brief Retrieves OpenMP statistics values and types from a statistics object.
  * 
- * @param omp_stats Pointer to the OpenMP statistics object.
+ * @param stats Pointer to the OpenMP statistics object.
  * @param out_statistic_type Pointer to the array to store statistic types.
  * @param out_values Pointer to the array to store statistic values.
- * @param threadid The ID of the thread.
  * @return unsigned int The number of events retrieved.
  * 
- * @note The caller must ensure the validity of the OpenMP statistics object pointer and the thread ID, as well as allocate sufficient memory for the output arrays.
+ * @note The caller must allocate sufficient memory for the output arrays.
  */
-unsigned int xtr_stats_OMP_get_values(unsigned int threadid, xtr_stats_t *omp_stats, INT32 *out_statistic_type, UINT64 *out_values)
+unsigned int xtr_stats_OMP_get_values( xtr_runtime_stats_t *stats, INT32 *out_statistic_type, UINT64 *out_values )
 {
   unsigned int nevents = 0;
+
   if (TRACING_OMP_STATISTICS)
   {
-    stats_omp_thread_data_t *thread_data = xtr_get_omp_stats_data((xtr_OpenMP_stats_t *)omp_stats, threadid);
+    stats_omp_thread_data_t *thread_data = stats->data;
     if (thread_data != NULL)
     {
       out_values[nevents] = thread_data->elapsed_time[RUNNING];
@@ -364,23 +333,22 @@ unsigned int xtr_stats_OMP_get_values(unsigned int threadid, xtr_stats_t *omp_st
 }
 
 /**
- * @brief Retrieves OpenMP statistics with positive values and their corresponding types for a specific thread.
+ * @brief Retrieves OpenMP statistics with positive values and their corresponding types from a statistics object.
  * 
- * @param omp_stats Pointer to the OpenMP statistics object.
+ * @param stats Pointer to the OpenMP statistics object.
  * @param out_statistic_type Pointer to the array to store statistic types.
  * @param out_values Pointer to the array to store statistic values.
- * @param threadid The ID of the thread.
- * @return int The number of positive values retrieved.
+ * @return unsigned int The number of positive values retrieved.
  * 
- * @note The caller must ensure the validity of the OpenMP statistics object pointer and the thread ID, as well as allocate sufficient memory for the output arrays.
+ * @note The caller must allocate sufficient memory for the output arrays.
  */
-unsigned int xtr_stats_OMP_get_positive_values(unsigned int threadid, xtr_stats_t *omp_stats, INT32 *out_statistic_type, UINT64 *out_values)
+unsigned int xtr_stats_OMP_get_positive_values( xtr_runtime_stats_t *stats, INT32 *out_statistic_type, UINT64 *out_values )
 {
   unsigned int nevents = 0;
   
   if (TRACING_OMP_STATISTICS && out_statistic_type != NULL && out_values != NULL)
   {
-    stats_omp_thread_data_t *thread_data = xtr_get_omp_stats_data((xtr_OpenMP_stats_t *)omp_stats, threadid);
+    stats_omp_thread_data_t *thread_data = stats->data;
     if (thread_data != NULL)
     {
       if (omp_stats_is_reported(OMP_BURST_STATS_TIME_IN_RUNNING) && (out_values[nevents] = thread_data->elapsed_time[RUNNING]) > 0)
@@ -427,24 +395,23 @@ stats_info_t *xtr_stats_OMP_get_types_and_descriptions( void )
  * These routines increase the statistics values of the different counters we keep track for OPENMP
  * These counters are divided into three categories: computation regions, syncronization regions
  * and runtime overhead regions.
+ * They only touch the calling thread's statistics, cached in 'omp_stats_tls'.
 */
 
 /**
- * @brief Updates OpenMP statistics upon entering a parallel or outlined region.
+ * @brief Closes the region on top of the stack and opens category.
  * 
- * This function updates OpenMP statistics when entering a parallel or outlined region.
- * Adds the duration of the previous omp region if this call is nested.
- *
- * @note The caller must ensure that OpenMP statistics tracing is enabled and handle the initialization of required data structures.
+ * Adds the duration of the enclosing omp region if this call is nested.
  */
-void xtr_stats_OMP_update_par_OL_entry ( void )
+static void xtr_stats_OMP_region_entry( unsigned int category )
 {
   if (TRACING_OMP_STATISTICS)
   {
-    stats_omp_thread_data_t * thread_data = xtr_get_omp_stats_data(OpenMP_stats, THREADID);
-    if(thread_data != NULL)
+    xtr_OpenMP_stats_t *thread_stats = xtr_stats_OMP_get_thread_stats();
+    if (thread_stats != NULL)
     {
-      struct stack * open_regions_stack = xtr_get_regions_stack(OpenMP_stats, THREADID);
+      stats_omp_thread_data_t *thread_data = thread_stats->common_stats_fields.data;
+      struct stack *open_regions_stack = thread_stats->open_regions_stack;
 
       if(!isEmpty(open_regions_stack))
       {
@@ -453,212 +420,165 @@ void xtr_stats_OMP_update_par_OL_entry ( void )
         thread_data->begin_time[peek(open_regions_stack)] = 0;
       }
 
-      push(open_regions_stack, RUNNING);
+      push(open_regions_stack, category);
 
-      thread_data->begin_time[RUNNING] = LAST_READ_TIME;
+      thread_data->begin_time[category] = LAST_READ_TIME;
     }
   }
+}
+
+/**
+ * @brief Closes category and reopens the enclosing region, if any.
+ * 
+ * Increases the accumulated elapsed time and the number of occurrences of category.
+ */
+static void xtr_stats_OMP_region_exit( unsigned int category )
+{
+  if (TRACING_OMP_STATISTICS)
+  {
+    xtr_OpenMP_stats_t *thread_stats = xtr_stats_OMP_get_thread_stats();
+    if (thread_stats != NULL)
+    {
+      stats_omp_thread_data_t *thread_data = thread_stats->common_stats_fields.data;
+      struct stack *open_regions_stack = thread_stats->open_regions_stack;
+
+      if (peek(open_regions_stack) == category && thread_data->begin_time[category] > 0)
+      {
+        thread_data->elapsed_time[category] += LAST_READ_TIME - thread_data->begin_time[category];
+        thread_data->count[category] += 1;
+        thread_data->begin_time[category] = 0;
+      }
+      pop(open_regions_stack);
+
+      if(!isEmpty(open_regions_stack))
+      {
+        thread_data->begin_time[peek(open_regions_stack)] = LAST_READ_TIME;
+      }
+    }
+  }
+}
+
+/**
+ * @brief Updates OpenMP statistics upon entering a parallel or outlined region.
+ *
+ * Adds the duration of the previous omp region if this call is nested.
+ */
+void xtr_stats_OMP_update_par_OL_entry ( void )
+{
+  xtr_stats_OMP_region_entry(RUNNING);
 }
 
 /**
  * @brief Updates OpenMP statistics upon exiting a parallel or outlined region.
- * 
- * increases the accumulated elapsed time and the number of occurrences of outlined regions 
- * 
- * @note The caller must ensure that OpenMP statistics tracing is enabled and handle the initialization of required data structures.
+ *
+ * increases the accumulated elapsed time and the number of occurrences of outlined regions
  */
 void xtr_stats_OMP_update_par_OL_exit ( void )
 {
-  if (TRACING_OMP_STATISTICS)
-  {
-    stats_omp_thread_data_t * thread_data = xtr_get_omp_stats_data(OpenMP_stats, THREADID);
-    if(thread_data != NULL)
-    {
-      struct stack * open_regions_stack = xtr_get_regions_stack(OpenMP_stats, THREADID);
-
-      if( peek(open_regions_stack) == RUNNING && thread_data->begin_time[RUNNING] > 0 )
-      {
-        thread_data->elapsed_time[RUNNING] += LAST_READ_TIME - thread_data->begin_time[RUNNING];
-        thread_data->count[RUNNING] += 1;
-        thread_data->begin_time[RUNNING] = 0;
-      }
-      pop(open_regions_stack);
-
-      if(!isEmpty(open_regions_stack))
-      {
-        thread_data->begin_time[peek(open_regions_stack)] = LAST_READ_TIME;
-      }
-    }
-  }
+  xtr_stats_OMP_region_exit(RUNNING);
 }
 
 /**
  * @brief Updates OpenMP statistics upon entering a synchronization region.
- * 
- * @note The caller must ensure that OpenMP statistics tracing is enabled and handle the initialization of required data structures.
  */
 void xtr_stats_OMP_update_synchronization_entry( void )
 {
-  if (TRACING_OMP_STATISTICS)
-  {
-    stats_omp_thread_data_t * thread_data = xtr_get_omp_stats_data(OpenMP_stats, THREADID);
-    if(thread_data != NULL)
-    {
-      struct stack * open_regions_stack = xtr_get_regions_stack(OpenMP_stats, THREADID);
-
-      if(!isEmpty(open_regions_stack))
-      {
-        thread_data->elapsed_time[peek(open_regions_stack)] += LAST_READ_TIME - thread_data->begin_time[peek(open_regions_stack)];
-        thread_data->count[peek(open_regions_stack)] += 1;
-        thread_data->begin_time[peek(open_regions_stack)] = 0;
-      }
-
-      push(open_regions_stack, SYNCHRONIZATION);
-
-      thread_data->begin_time[SYNCHRONIZATION] = LAST_READ_TIME;
-    }
-  }
+  xtr_stats_OMP_region_entry(SYNCHRONIZATION);
 }
 
 /**
  * @brief Updates OpenMP statistics upon exiting a synchronization region.
- * 
- * @note The caller must ensure that OpenMP statistics tracing is enabled and handle the initialization of required data structures.
  */
 void xtr_stats_OMP_update_synchronization_exit( void )
 {
-  if (TRACING_OMP_STATISTICS)
-  {
-    stats_omp_thread_data_t * thread_data = xtr_get_omp_stats_data(OpenMP_stats, THREADID);
-    if(thread_data != NULL)
-    {
-      struct stack * open_regions_stack = xtr_get_regions_stack(OpenMP_stats, THREADID);
-
-      if( peek(open_regions_stack) == SYNCHRONIZATION && thread_data->begin_time[SYNCHRONIZATION] > 0 )
-      {
-        thread_data->elapsed_time[SYNCHRONIZATION] += LAST_READ_TIME - thread_data->begin_time[SYNCHRONIZATION];
-        thread_data->count[SYNCHRONIZATION] += 1;
-        thread_data->begin_time[SYNCHRONIZATION] = 0;
-      }
-      pop(open_regions_stack);
-
-      if(!isEmpty(open_regions_stack))
-      {
-        thread_data->begin_time[peek(open_regions_stack)] = LAST_READ_TIME;
-      }
-    }
-  }
+  xtr_stats_OMP_region_exit(SYNCHRONIZATION);
 }
 
 /**
  * @brief Updates OpenMP statistics upon entering a runtime overhead region.
- * 
- * @note The caller must ensure that OpenMP statistics tracing is enabled and handle the initialization of required data structures.
  */
 void xtr_stats_OMP_update_overhead_entry( void )
 {
-  if (TRACING_OMP_STATISTICS)
-  {
-    stats_omp_thread_data_t * thread_data = xtr_get_omp_stats_data(OpenMP_stats, THREADID);
-    if(thread_data != NULL)
-    {
-      struct stack * open_regions_stack = xtr_get_regions_stack(OpenMP_stats, THREADID);
-
-      if(!isEmpty(open_regions_stack))
-      {
-        thread_data->elapsed_time[peek(open_regions_stack)] += LAST_READ_TIME - thread_data->begin_time[peek(open_regions_stack)];
-        thread_data->count[peek(open_regions_stack)] += 1;
-        thread_data->begin_time[peek(open_regions_stack)] = 0;
-      }
-
-      push(open_regions_stack, OVERHEAD);
-
-      thread_data->begin_time[OVERHEAD] = LAST_READ_TIME;
-    }
-  }
+  xtr_stats_OMP_region_entry(OVERHEAD);
 }
 
 /**
  * @brief Updates OpenMP statistics upon exiting a runtime overhead region.
- * 
- * @note The caller must ensure that OpenMP statistics tracing is enabled and handle the initialization of required data structures.
  */
 void xtr_stats_OMP_update_overhead_exit( void )
 {
-  if (TRACING_OMP_STATISTICS)
-  {
-    stats_omp_thread_data_t * thread_data = xtr_get_omp_stats_data(OpenMP_stats, THREADID);
-    if(thread_data != NULL)
-    {
-      struct stack * open_regions_stack = xtr_get_regions_stack(OpenMP_stats, THREADID);
-
-      if( peek(open_regions_stack) == OVERHEAD && thread_data->begin_time[OVERHEAD] > 0 )
-      {
-        thread_data->elapsed_time[OVERHEAD] += LAST_READ_TIME - thread_data->begin_time[OVERHEAD];
-        thread_data->count[OVERHEAD] += 1;
-        thread_data->begin_time[OVERHEAD] = 0;
-      }
-      pop(open_regions_stack);
-
-      if(!isEmpty(open_regions_stack))
-      {
-        thread_data->begin_time[peek(open_regions_stack)] = LAST_READ_TIME;
-      }
-    }
-  }
+  xtr_stats_OMP_region_exit(OVERHEAD);
 }
 
 /**
  * @brief Frees resources allocated for an OpenMP statistics object.
  * 
- * This function deallocates memory and frees resources associated with an OpenMP statistics object.
+ * @param stats Pointer to the OpenMP statistics object to be freed.
  * 
- * @param omp_stats Pointer to the OpenMP statistics object to be freed.
- *
- *
- * @note The caller must ensure that the OpenMP statistics object pointer is valid and that the object is no longer needed before calling this function.
+ * @note The caller must ensure that the object is no longer needed before calling this function.
  */
-void xtr_stats_OMP_free(xtr_stats_t *stats)
+void xtr_stats_OMP_free( xtr_runtime_stats_t *stats )
 {
   if (stats != NULL)
   {
     xtr_OpenMP_stats_t *omp_stats = (xtr_OpenMP_stats_t *)stats;
-    if(omp_stats->common_stats_fields.category == OMP_STATS_GROUP)
+    if( omp_stats->open_regions_stack != NULL ) // statistic objects that are copies do not have region stack
     {
-      if( omp_stats->open_regions_stack != NULL ) // statistic objects that are copies do not have region stack
-      {
-        for (unsigned int i = 0; i < omp_stats->size; ++i)
-        {
-          deleteStack(omp_stats->open_regions_stack[i]);
-        }
-        xfree(omp_stats->open_regions_stack);
-      }
-      xfree(omp_stats->common_stats_fields.data);
-      omp_stats->size = 0;
+      deleteStack(omp_stats->open_regions_stack);
     }
+    xfree(omp_stats->common_stats_fields.data);
+    xfree(omp_stats);
   }
 }
 
-void xtr_print_debug_omp_stats( unsigned int threadid )
+/**
+ * @brief Frees the live OpenMP statistics of every thread and the registry that holds them.
+ *
+ * @note No thread may update OpenMP statistics after this call.
+ */
+void xtr_stats_OMP_finalize( void )
+{
+  pthread_mutex_lock(&omp_stats_global_mtx);
+  for (unsigned int i = 0; i < omp_stats_global_size; ++i)
+  {
+    xtr_stats_OMP_free((xtr_runtime_stats_t *)omp_stats_global[i]);
+  }
+  xfree(omp_stats_global);
+  omp_stats_global_size = 0;
+  pthread_mutex_unlock(&omp_stats_global_mtx);
+
+  omp_stats_tls = NULL;
+}
+
+/**
+ * @brief Prints the OpenMP statistics of a statistics object for debugging.
+ *
+ * @param stats Pointer to the OpenMP statistics object to print.
+ */
+void xtr_print_debug_omp_stats( xtr_runtime_stats_t *stats )
 {
 #if !defined(DEBUG)
-  UNREFERENCED_PARAMETER(threadid)
+  UNREFERENCED_PARAMETER(stats);
   return;
-#endif
+#else
+  stats_omp_thread_data_t *thread_data = NULL;
 
-  if(OpenMP_stats == NULL)
+  if (stats == NULL || stats->data == NULL)
     return;
 
+  thread_data = (stats_omp_thread_data_t *)stats->data;
+
   DEBUG_MSG("[TID:%d THD:%d] number of syncronizations: %d",
-		TASKID, threadid, OpenMP_stats->common_stats_fields.data[threadid].count[SYNCHRONIZATION]);
+      TASKID, THREADID, thread_data->count[SYNCHRONIZATION]);
   DEBUG_MSG("[TID:%d THD:%d] number of OVERHEAD: %d",
-		TASKID, threadid, OpenMP_stats->common_stats_fields.data[threadid].count[OVERHEAD]);
+      TASKID, THREADID, thread_data->count[OVERHEAD]);
   DEBUG_MSG("[TID:%d THD:%d] number of RUNNING: %d",
-		TASKID, threadid, OpenMP_stats->common_stats_fields.data[threadid].count[RUNNING]);
+      TASKID, THREADID, thread_data->count[RUNNING]);
   DEBUG_MSG("[TID:%d THD:%d] elapsed time in syncronizations: %llu",
-		TASKID, threadid, OpenMP_stats->common_stats_fields.data[threadid].elapsed_time[SYNCHRONIZATION]);
+      TASKID, THREADID, (unsigned long long)thread_data->elapsed_time[SYNCHRONIZATION]);
   DEBUG_MSG("[TID:%d THD:%d] elapsed time in OVERHEAD: %llu",
-		TASKID, threadid, OpenMP_stats->common_stats_fields.data[threadid].elapsed_time[OVERHEAD]);
+      TASKID, THREADID, (unsigned long long)thread_data->elapsed_time[OVERHEAD]);
   DEBUG_MSG("[TID:%d THD:%d] elapsed time in RUNNING: %llu",
-		TASKID, threadid, OpenMP_stats->common_stats_fields.data[threadid].elapsed_time[RUNNING]);
+      TASKID, THREADID, (unsigned long long)thread_data->elapsed_time[RUNNING]);
+#endif
 }
