@@ -70,7 +70,8 @@ void push(struct stack *pt, unsigned int x)
 {
   if (isFull(pt))
   {
-    pt->items = realloc(pt->items, pt->maxsize * 2);
+    pt->maxsize *= 2;
+    pt->items = realloc(pt->items, sizeof(unsigned int) * pt->maxsize);
   }
 
   pt->items[++pt->top] = x;

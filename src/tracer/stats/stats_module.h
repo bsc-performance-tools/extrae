@@ -16,23 +16,19 @@
 /**
  * These are the routines that every runtime statistic has to implement.
  *
- * Each runtime keeps the live statistics of the calling thread in TLS,
- * so the routines that read them ('copy_current_stats', 'dup_current_stats')
- * do not take a thread identifier.
+ * They only operate on the objects they receive. The accumulator of each thread
+ * is kept by this module (see xtr_stats_get_thread_accumulator), so the runtimes
+ * do not keep any per-thread data of their own.
 */
 typedef struct stats_vtable
 {
   xtr_runtime_stats_t * (*new) (void);
   void (*reset) (xtr_runtime_stats_t *self);
   void (*copyto) (xtr_runtime_stats_t *self, xtr_runtime_stats_t *dest);
-  void (*copy_current_stats) (xtr_runtime_stats_t *dest);
-  xtr_runtime_stats_t * (*dup_current_stats) (void);
   void (*subtract) (xtr_runtime_stats_t *self, xtr_runtime_stats_t *subtrahend, xtr_runtime_stats_t *destination);
   unsigned int (*get_positive_values_and_ids) (xtr_runtime_stats_t *self, INT32 *out_type, UINT64 *out_values);
   stats_info_t * (*get_ids_and_descriptions) ( void );
-  void (*change_num_threads) (int new_num_threads);
   void (*free) (xtr_runtime_stats_t *self);
-  void (*finalize) (void);
   unsigned int nevents;
 }stats_vtable_st;
 
@@ -43,10 +39,12 @@ typedef struct stats_vtable
 void xtr_stats_initialize (void);
 
 /**
- * @brief Grows the per-thread registries of every enabled runtime.
- * @param new_num_threads The new number of threads.
+ * @brief Returns the accumulator where the runtimes add the activity of thread tid, creating it on first use.
+ * @param tid Thread whose accumulator is requested.
+ * @return The accumulator, or NULL if the module is not initialized or tid has no thread data.
+ * @note To read the statistics, take a snapshot with xtr_stats_dup_current_stats instead.
  */
-void xtr_stats_change_num_threads (int new_num_threads);
+xtr_stats_t *xtr_stats_get_thread_accumulator (unsigned tid);
 
 /**
  * @brief Sets every statistic in stats_obj to zero.
@@ -55,7 +53,7 @@ void xtr_stats_change_num_threads (int new_num_threads);
 void xtr_stats_reset (xtr_stats_t *stats_obj);
 
 /**
- * @brief Creates a snapshot of the calling thread's live statistics.
+ * @brief Creates a snapshot of the calling thread's accumulator.
  * @return New statistics object, to be released with xtr_stats_free().
  */
 xtr_stats_t *xtr_stats_dup_current_stats (void);
@@ -68,7 +66,7 @@ xtr_stats_t *xtr_stats_dup_current_stats (void);
 void xtr_stats_copyto (xtr_stats_t *stats_obj_from, xtr_stats_t *stats_obj_to);
 
 /**
- * @brief Copies the calling thread's live statistics into stats_obj_to.
+ * @brief Copies the calling thread's accumulator into stats_obj_to.
  * @param stats_obj_to Destination statistics object.
  */
 void xtr_stats_copy_current_stats (xtr_stats_t *stats_obj_to);
@@ -112,7 +110,7 @@ void xtr_stats_subtract (xtr_stats_t *minuend, xtr_stats_t *subtrahend, xtr_stat
 void xtr_stats_free (xtr_stats_t *stats);
 
 /**
- * @brief Releases the live statistics of every thread.
+ * @brief Releases the accumulator of every thread.
  * @note Call it only when no thread updates the statistics anymore.
  */
 void xtr_stats_finalize (void);

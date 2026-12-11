@@ -31,6 +31,7 @@
 #include "omp_stats.h"
 #include "taskid.h"
 #include "threadid.h"
+#include "wrapper.h"
 #include "xalloc.h"
 
 /**
@@ -38,10 +39,18 @@
  * To add a new runtime statistic provide the functions listed in "stats_vtable_st (stats_module.h)",
  *   define a new group in 'enum stats_group'(stats_types.h) and add another entry in "stats_vtable_st virtual_table" below.
  * 
- * Each runtime keeps the live statistics of every thread in a thread-local object,
- * so the update routines called from the wrappers do not index any shared table.
- * This module only handles snapshots of those objects ('xtr_stats_t'), which hold
- * one slot per runtime. A slot is NULL when that runtime's statistics are disabled.
+ * Every statistics object is an 'xtr_stats_t', which holds one slot per runtime.
+ * A slot is NULL when that runtime's statistics are disabled. Objects are used in two ways:
+ *  - The accumulator of a thread: stored in the 'stats' field of its thread data and created
+ *    on first use (see 'xtr_stats_get_thread_accumulator'). The update routines called from
+ *    the wrappers add the thread's runtime activity to it. Only the owner thread touches it.
+ *  - Snapshots and deltas: copies of an accumulator taken at a given time
+ *    ('xtr_stats_dup_current_stats', 'xtr_stats_copy_current_stats') and differences between
+ *    them ('xtr_stats_subtract'). These are what other modules, like burst mode, keep and report.
+ * 
+ * To add statistics for a new runtime, its only needed to implement the operations on 
+ * the single objects listed in the vtable.
+ * this module finds the calling thread's accumulator for them.
  * 
  * The descriptions of the statistics of each runtime are stored in 'runtime_descriptions',
  * this is a type and a label for each statistic.
@@ -57,6 +66,8 @@ static stats_info_t *runtime_descriptions[NUM_STATS_GROUPS] = {0};
  */
 static int stats_group_enabled[NUM_STATS_GROUPS] = {0};
 
+static int stats_initialized = FALSE;
+
 /*
   virtual table to achieve polymorphisim
 */
@@ -68,14 +79,10 @@ static stats_vtable_st virtual_table [NUM_STATS_GROUPS] =
 		.new = xtr_stats_OMP_new,
 		.reset = xtr_stats_OMP_reset,
 		.copyto = xtr_stats_OMP_copy,
-		.copy_current_stats = xtr_stats_OMP_copy_current_stats,
-		.dup_current_stats = xtr_stats_OMP_dup_current_stats,
 		.subtract = xtr_stats_OMP_subtract,
 		.get_positive_values_and_ids = xtr_stats_OMP_get_positive_values,
 		.get_ids_and_descriptions = xtr_stats_OMP_get_types_and_descriptions,
-		.change_num_threads = xtr_stats_OMP_change_num_threads,
 		.free = xtr_stats_OMP_free,
-		.finalize = xtr_stats_OMP_finalize,
 		.nevents = OMP_BURST_STATS_COUNT,
 	},
 #endif
@@ -85,14 +92,10 @@ static stats_vtable_st virtual_table [NUM_STATS_GROUPS] =
 		.new = xtr_stats_MPI_new,
 		.reset = xtr_stats_MPI_reset,
 		.copyto = xtr_stats_MPI_copy,
-		.copy_current_stats = xtr_stats_MPI_copy_current_stats,
-		.dup_current_stats = xtr_stats_MPI_dup_current_stats,
 		.subtract = xtr_stats_MPI_subtract,
 		.get_positive_values_and_ids = xtr_stats_MPI_get_positive_values,
 		.get_ids_and_descriptions = xtr_stats_MPI_get_types_and_descriptions,
-		.change_num_threads = xtr_stats_MPI_change_num_threads,
 		.free = xtr_stats_MPI_free,
-		.finalize = xtr_stats_MPI_finalize,
 		.nevents = MPI_BURST_STATS_COUNT,
 	}
 #endif
@@ -103,14 +106,13 @@ static stats_vtable_st virtual_table [NUM_STATS_GROUPS] =
  * 
  * This function checks if tracing of OpenMP and MPI statistics is enabled. If so, and if the respective
  * runtime statistics are not already initialized, it initializes them. Each thread creates its own
- * live statistics the first time it uses them.
+ * accumulator the first time it uses it (see xtr_stats_get_thread_accumulator).
  */
 void xtr_stats_initialize (void)
 {
 #if defined(NEW_OMP_SUPPORT)
 	if (TRACING_OMP_STATISTICS && !stats_group_enabled[OMP_STATS_GROUP])
 	{
-		xtr_stats_OMP_init();
 		runtime_descriptions[OMP_STATS_GROUP] = virtual_table[OMP_STATS_GROUP].get_ids_and_descriptions();
 		stats_group_enabled[OMP_STATS_GROUP] = TRUE;
 	}
@@ -123,25 +125,58 @@ void xtr_stats_initialize (void)
 		stats_group_enabled[MPI_STATS_GROUP] = TRUE;
 	}
 #endif
+	__atomic_store_n(&stats_initialized, TRUE, __ATOMIC_RELEASE);
 }
 
 /**
- * @brief Reallocates the statistic module resources for a new number of threads.
- * 
- * Grows the per-thread registry of every enabled runtime. The per-thread objects
- * themselves are created lazily by each thread.
+ * @brief Creates a statistics object with one zeroed slot per enabled runtime.
  *
- * @param new_num_threads The new number of threads to allocate resources for.
+ * Used both for the accumulator of a thread and for snapshots.
  */
-void xtr_stats_change_num_threads (int new_num_threads)
+static xtr_stats_t *xtr_stats_new_empty (void)
 {
-	for(int i =0; i<NUM_STATS_GROUPS; ++i)
+	xtr_stats_t *stats_obj = xmalloc_and_zero(sizeof(xtr_stats_t));
+
+	for (int i = 0; i < NUM_STATS_GROUPS; ++i)
 	{
 		if (stats_group_enabled[i])
 		{
-			virtual_table[i].change_num_threads(new_num_threads);
+			stats_obj->slots[i] = virtual_table[i].new();
 		}
 	}
+	return stats_obj;
+}
+
+/**
+ * @brief Returns the accumulator of a thread, creating it on first use.
+ *
+ * The accumulator is the object that keeps count of the activity of the thread as it happens.
+ * Not meant to be read for reporting: take a snapshot with xtr_stats_copy_current_stats instead.
+ *
+ * The accumulator is stored in the thread data of tid and owned by this module.
+ * It is created by the thread that owns tid, the first time that thread needs it.
+ *
+ * @param tid Thread whose accumulator is requested. Must be the calling thread's id.
+ * @return xtr_stats_t* The accumulator of tid, or NULL if the module is not initialized.
+ *
+ * @note Only the owner thread updates its accumulator. Other threads must not read it.
+ *       snapshots are what can be shared.
+ */
+xtr_stats_t *xtr_stats_get_thread_accumulator (unsigned tid)
+{
+	Extrae_thread_trace_data_t *thread = NULL;
+
+	if (!__atomic_load_n(&stats_initialized, __ATOMIC_ACQUIRE))
+		return NULL;
+
+	if ((thread = get_thread_trace_data(tid)) == NULL)
+		return NULL;
+
+	if (thread->stats == NULL)
+	{
+		thread->stats = xtr_stats_new_empty();
+	}
+	return thread->stats;
 }
 
 /**
@@ -163,7 +198,7 @@ void xtr_stats_reset (xtr_stats_t *stats_obj)
 }
 
 /**
- * @brief Creates a snapshot of the calling thread's live statistics.
+ * @brief Creates a snapshot of the calling thread's accumulator.
  * 
  * Allocates one slot for every enabled runtime and copies into it the
  * current statistics of the calling thread.
@@ -174,16 +209,9 @@ void xtr_stats_reset (xtr_stats_t *stats_obj)
  */
 xtr_stats_t *xtr_stats_dup_current_stats (void)
 {
-	xtr_stats_t *new_obj = xmalloc_and_zero(sizeof(xtr_stats_t));
+	xtr_stats_t *new_obj = xtr_stats_new_empty();
 
-	for (int i=0; i<NUM_STATS_GROUPS; ++i)
-	{
-		if (stats_group_enabled[i])
-		{
-			new_obj->slots[i] = virtual_table[i].dup_current_stats();
-		}
-	}
-
+	xtr_stats_copy_current_stats(new_obj);
 	return new_obj;
 }
 
@@ -207,18 +235,24 @@ void xtr_stats_copyto (xtr_stats_t *stats_obj_from, xtr_stats_t *stats_obj_to)
 }
 
 /**
- * @brief Copies the calling thread's live statistics into a statistics object.
+ * @brief Copies the calling thread's accumulator into a statistics object.
  * 
+ * Creates the accumulator if this is the thread's first use. The destination
+ * is zeroed if the module is not initialized.
+ *
  * @param stats_obj_to Pointer to the destination statistics object.
  */
 void xtr_stats_copy_current_stats (xtr_stats_t *stats_obj_to)
 {
-	for (int i = 0; i < NUM_STATS_GROUPS; ++i)
+	xtr_stats_t *accumulator = xtr_stats_get_thread_accumulator(THREADID);
+
+	if (accumulator != NULL)
 	{
-		if (stats_obj_to->slots[i] != NULL)
-		{
-			virtual_table[i].copy_current_stats(stats_obj_to->slots[i]);
-		}
+		xtr_stats_copyto(accumulator, stats_obj_to);
+	}
+	else
+	{
+		xtr_stats_reset(stats_obj_to);
 	}
 }
 
@@ -394,20 +428,32 @@ void xtr_stats_free (xtr_stats_t *stats)
 /**
  * @brief Finalizes and releases resources allocated for runtime statistics module
  * 
- * This function deallocates the live statistics of every thread.
+ * This function deallocates the accumulator stored in the thread data of every thread.
+ * It must run before the thread data is freed.
  *
  * @note The caller must ensure that no thread updates the runtime statistics after calling this function.
  */
 void xtr_stats_finalize (void)
 {
+	unsigned max_threads = Backend_getMaximumOfThreads();
+
+	__atomic_store_n(&stats_initialized, FALSE, __ATOMIC_RELEASE);
+
+	for (unsigned tid = 0; tid < max_threads; ++tid)
+	{
+		Extrae_thread_trace_data_t *thread = get_thread_trace_data(tid);
+
+		if (thread != NULL && thread->stats != NULL)
+		{
+			xtr_stats_free(thread->stats);
+			thread->stats = NULL;
+		}
+	}
+
 	for (int i = 0; i < NUM_STATS_GROUPS; ++i)
 	{
-		if (stats_group_enabled[i])
-		{
-			virtual_table[i].finalize();
-			runtime_descriptions[i] = NULL;
-			stats_group_enabled[i] = FALSE;
-		}
+		runtime_descriptions[i] = NULL;
+		stats_group_enabled[i] = FALSE;
 	}
 }
 

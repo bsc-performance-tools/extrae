@@ -47,10 +47,10 @@ enum stats_group
  * statistics structure. This design allows access to the common
  * fields defined here without requiring explicit casting.
  * 
- * A runtime statistics object serves two main purposes:
- * 1. To store the accumulated statistics of one thread up to a given point in time.
- * 2. To store the differences (deltas) between two statistics objects 
- *    captured at different timestamps.
+ * A runtime statistics object serves three purposes:
+ * 1. As part of a thread's accumulator, to count the thread's activity as it happens.
+ * 2. As a snapshot, to store the accumulated statistics of one thread at a given point in time.
+ * 3. To store the differences (deltas) between two snapshots captured at different timestamps.
  */
 typedef struct xtr_runtime_stats
 {
@@ -63,6 +63,9 @@ typedef struct xtr_runtime_stats
  *
  * Each slot is indexed by 'enum stats_group' and is NULL when that
  * runtime's statistics are disabled.
+ *
+ * Used for the accumulator of a thread, stored in the 'stats' field of its thread data,
+ * and for the snapshots and deltas taken from it (see stats_module.c).
  */
 typedef struct xtr_stats
 {

@@ -120,7 +120,7 @@ void Trace_Mode_Change (int tid, iotimer_t time)
 			{
 				case TRACE_MODE_DETAIL:
 #if defined(HAVE_BURST)
-					xtr_burst_emit_statistics();
+					xtr_burst_emit_statistics(tid);
 #endif
 					break;
 				case TRACE_MODE_BURST:

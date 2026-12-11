@@ -26,9 +26,7 @@
 #include "omp_events.h"
 #endif
 
-#include <pthread.h>
 #include <stdio.h>
-#include <string.h>
 
 #include "burst_mode.h"
 #include "change_mode.h"
@@ -43,6 +41,7 @@
 #include "threadid.h"
 #include "trace_hwc.h"
 #include "trace_macros.h"
+#include "wrapper.h"
 #include "xalloc.h"
 #include "misc_wrapper.h"
 
@@ -70,9 +69,8 @@
  * and xtr_burst_end (see trace_macros_mpi.h). In OpenMP, all probes are replaced by their burst 
  * counterparts, which make the aforementioned calls (see gomp_probes_burst.c). 
  *
- * The burst state of each thread id lives in 'burst_info_global' and is created the first time
- * that thread id enters any of the xtr_burst_* entry points. The calling thread caches its
- * state in 'burst_info_tls', so the entry points do not touch the shared Registry.
+ * The burst state of each thread id lives in the 'burst' field of its thread_data and is
+ * created the first time that thread id enters any of the xtr_burst_* entry points.
  */
 
 static int burst_initialized = FALSE;
@@ -104,24 +102,6 @@ typedef struct burst_mode_st
   xtr_stats_t *stats_at_last_traced;       // Statistics of the thread when its statistics were last emitted
   xtr_stats_t *delta_stats;                // Last emitted statistics differences, used to avoid duplicated zeros
 } burst_mode_st;
-
-/**
- * Registry with the burst state of every thread, indexed by thread id.
- * It is only accessed when a thread creates its state, when the number of threads
- * grows, and when visiting all threads, always holding 'burst_info_global_mtx'.
- */
-static burst_mode_st **burst_info_global = NULL;
-static int burst_info_size = 0;
-static pthread_mutex_t burst_info_global_mtx = PTHREAD_MUTEX_INITIALIZER;
-
-/**
- * Cache of the burst state of the calling thread, that is, its entry in 'burst_info_global'.
- * The state belongs to the thread id, since it follows the events written to that thread's
- * buffer, and a thread id may move to another OS thread, therefore the
- * cache is only valid while the calling thread id is 'burst_info_tls_threadid'.
- */
-static __thread burst_mode_st *burst_info_tls = NULL;
-static __thread int burst_info_tls_threadid = 0;
 
 /**
  * Paraver type base of the statistics of each runtime.
@@ -170,51 +150,32 @@ static void xtr_burst_free_thread_info(burst_mode_st *info)
 }
 
 /**
- * @brief Looks up the burst state of threadid in the registry and caches it.
+ * @brief Returns the burst state of a thread, creating it on first use.
  *
- * Creates the state if threadid does not have one yet.
+ * The state is stored in the thread data of threadid and owned by this module.
+ * It is created by the thread that owns threadid, the first time that thread needs it.
  *
  * @param threadid The calling thread id.
- * @return burst_mode_st* The state of threadid, or NULL if the registry does not
- *         cover threadid yet.
+ * @return burst_mode_st* The state of threadid, or NULL if threadid has no thread data.
  */
-static burst_mode_st *xtr_burst_init_thread_info(int threadid)
+static burst_mode_st *xtr_burst_get_thread_info(int threadid)
 {
-  burst_mode_st *info = NULL;
+  Extrae_thread_trace_data_t *thread = get_thread_trace_data(threadid);
 
-  pthread_mutex_lock(&burst_info_global_mtx);
-  if (burst_info_global != NULL && threadid >= 0 && threadid < burst_info_size)
+  if (thread == NULL)
+    return NULL;
+
+  if (thread->burst == NULL)
   {
-    if (burst_info_global[threadid] == NULL)
-    {
-      burst_info_global[threadid] = xtr_burst_new_thread_info();
-    }
-    info = burst_info_global[threadid];
+    thread->burst = xtr_burst_new_thread_info();
   }
-  pthread_mutex_unlock(&burst_info_global_mtx);
-
-  burst_info_tls = info;
-  burst_info_tls_threadid = threadid;
-  return info;
-}
-
-/**
- * @brief Returns the burst state of the calling thread, creating it on first use.
- *
- * @param threadid The calling thread id.
- */
-static inline burst_mode_st *xtr_burst_get_thread_info(int threadid)
-{
-  if (burst_info_tls != NULL && burst_info_tls_threadid == threadid)
-    return burst_info_tls;
-  return xtr_burst_init_thread_info(threadid);
+  return thread->burst;
 }
 
 /**
  * @brief module initializer
  * 
- * Allocates the registry of per-thread burst states.
- * Initializes the statistic module.
+ * Initializes the statistic module. Each thread creates its burst state on first use.
  * Defines the types and labels for all the statistics in use.
  * Disables other types of tracing that would conflict with the burst mode.
  */
@@ -223,11 +184,6 @@ void xtr_burst_init ( void )
   stats_info_t **stats_descriptions = NULL;
 
   if ( burst_initialized ) return;
-
-  pthread_mutex_lock(&burst_info_global_mtx);
-  burst_info_size = Backend_getMaximumOfThreads();
-  burst_info_global = xmalloc_and_zero(burst_info_size * sizeof(burst_mode_st *));
-  pthread_mutex_unlock(&burst_info_global_mtx);
 
   xtr_stats_initialize();
 
@@ -248,26 +204,6 @@ void xtr_burst_init ( void )
   Extrae_set_pthread_tracing(FALSE);
   Extrae_set_trace_syscall(FALSE);
   burst_initialized = TRUE;
-}
-
-/**
- * @brief Grows the registry of per-thread burst states to handle an increased number of threads.
- * 
- * The new threads create their burst state on first use, so only the registry grows.
- * The additional entries are initialized to NULL.
- * 
- * @param new_num_threads The new number of threads.
- */
-void xtr_burst_realloc(int new_num_threads)
-{
-  pthread_mutex_lock(&burst_info_global_mtx);
-  if (burst_initialized && burst_info_global != NULL && new_num_threads > burst_info_size)
-  {
-    burst_info_global = xrealloc(burst_info_global, new_num_threads * sizeof(burst_mode_st *));
-    memset(&burst_info_global[burst_info_size], 0, (new_num_threads - burst_info_size) * sizeof(burst_mode_st *));
-    burst_info_size = new_num_threads;
-  }
-  pthread_mutex_unlock(&burst_info_global_mtx);
 }
 
 /**
@@ -570,53 +506,57 @@ static int xtr_burst_emit_pending_statistics(burst_mode_st *info, int threadid)
  */
 void xtr_burst_finalize (void)
 {
+  unsigned max_threads = 0;
+
   if( !burst_initialized ) return;
 
   burst_initialized = FALSE;
 
-  pthread_mutex_lock(&burst_info_global_mtx);
-  for (int threadid = 0; threadid < burst_info_size; ++threadid)
+  max_threads = Backend_getMaximumOfThreads();
+  for (unsigned threadid = 0; threadid < max_threads; ++threadid)
   {
-    burst_mode_st *info = burst_info_global[threadid];
+    Extrae_thread_trace_data_t *thread = get_thread_trace_data(threadid);
 
-    if (info != NULL)
+    if (thread != NULL && thread->burst != NULL)
     {
-      xtr_burst_emit_pending_statistics(info, threadid);
-      xtr_burst_free_thread_info(info);
-      burst_info_global[threadid] = NULL;
+      xtr_burst_emit_pending_statistics(thread->burst, threadid);
+      xtr_burst_free_thread_info(thread->burst);
+      thread->burst = NULL;
     }
   }
-  xfree(burst_info_global);
-  burst_info_size = 0;
-  pthread_mutex_unlock(&burst_info_global_mtx);
-
-  burst_info_tls = NULL;
 
   xtr_stats_finalize();
 }
 
 /**
- * @brief Emits accumulated statistics for all active threads.
+ * @brief Emits the accumulated statistics of a thread.
  * 
- * This function forces the emission of all currently accumulated burst-related 
- * statistics, including runtime metrics and hardware counters, for each thread.
+ * This function forces the emission of the burst-related statistics accumulated by
+ * threadid, including runtime metrics and hardware counters. It does nothing if
+ * threadid has no burst state yet.
+ *
+ * @param threadid The calling thread id. The emission writes into that thread's burst
+ *                 state and trace buffer.
+ *
+ * @note Called when the thread leaves burst mode (see Trace_Mode_Change). Each thread
+ *       switches mode by itself, so every thread flushes its own statistics; threads
+ *       that never switch are flushed by xtr_burst_finalize.
  */
-void xtr_burst_emit_statistics (void)
+void xtr_burst_emit_statistics (int threadid)
 {
+  Extrae_thread_trace_data_t *thread = NULL;
+  burst_mode_st *info = NULL;
+
   if( !burst_initialized )
     return;
 
-  pthread_mutex_lock(&burst_info_global_mtx);
-  for (int threadid = 0; threadid < burst_info_size; ++threadid)
-  {
-    burst_mode_st *info = burst_info_global[threadid];
+  if ((thread = get_thread_trace_data(threadid)) == NULL || (info = thread->burst) == NULL)
+    return;
 
-    if (info != NULL && xtr_burst_emit_pending_statistics(info, threadid))
-    {
-      info->last_traced_region = BURST_REGION;
-      info->last_traced_time = info->burst_begin_time;
-      xtr_stats_copyto(info->stats_at_burst_begin, info->stats_at_last_traced);
-    }
+  if (xtr_burst_emit_pending_statistics(info, threadid))
+  {
+    info->last_traced_region = BURST_REGION;
+    info->last_traced_time = info->burst_begin_time;
+    xtr_stats_copyto(info->stats_at_burst_begin, info->stats_at_last_traced);
   }
-  pthread_mutex_unlock(&burst_info_global_mtx);
 }

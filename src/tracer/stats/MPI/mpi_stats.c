@@ -22,11 +22,11 @@
 \*****************************************************************************/
 
 #include <mpi.h>
-#include <pthread.h>
 #include <stdlib.h>
 #include <string.h>
 
 #include "mpi_stats.h"
+#include "stats_module.h"
 #include "change_mode.h"
 #include "taskid.h"
 #include "threadid.h"
@@ -86,70 +86,43 @@ static inline int mpi_stats_is_reported(int id)
 }
 
 /**
- * Registry with the live statistics object of every thread, indexed by thread id.
- * It is only accessed when a thread creates its object, when the number of threads
- * grows and at finalization, always holding 'mpi_stats_global_mtx'.
+ * Number of ranks in MPI_COMM_WORLD, read once in 'xtr_stats_MPI_init'.
+ * Every MPI statistics object, accumulator or snapshot, sizes its partner vectors
+ * with this value, so objects can always be copied and subtracted.
  */
-static xtr_MPI_stats_t **mpi_stats_global = NULL;
-static unsigned int mpi_stats_global_size = 0;
-static pthread_mutex_t mpi_stats_global_mtx = PTHREAD_MUTEX_INITIALIZER;
+static int mpi_stats_world_size = 0;
+
+static unsigned int mpi_stats_get_num_partners(int *partners_vector);
 
 /**
- * Cache of the live statistics of the calling thread, that is, its entry in 'mpi_stats_global'.
- * The statistics belong to the thread id, which may move to another OS thread
- * (e.g. OpenMP team ids), so the cache is only valid for 'mpi_stats_tls_threadid'.
+ * @brief Returns the MPI statistics of the calling thread's accumulator, creating it on first use.
+ *
+ * Only the libraries built with burst mode contain the statistics module, so the
+ * other libraries that compile this file never update MPI statistics.
+ *
+ * @return xtr_MPI_stats_t* The calling thread's MPI accumulator, or NULL if the statistics
+ *         module is not initialized or MPI statistics are disabled.
  */
-static __thread xtr_MPI_stats_t *mpi_stats_tls = NULL;
-static __thread unsigned int mpi_stats_tls_threadid = 0;
-
-static unsigned int mpi_stats_get_num_partners(int *partners_vector, int world_size);
-
-/**
- * @brief Returns the live statistics of the calling thread, creating them on first use.
- * 
- * @return xtr_MPI_stats_t* The calling thread's statistics, or NULL if the module is not
- *         initialized or the registry does not cover the calling thread yet.
- */
-static xtr_MPI_stats_t *xtr_stats_MPI_get_thread_stats(void)
+static xtr_MPI_stats_t *mpi_stats_get_accumulator(void)
 {
-	unsigned int threadid = THREADID;
+#if defined(HAVE_BURST)
+	xtr_stats_t *accumulator = xtr_stats_get_thread_accumulator(THREADID);
 
-	if (mpi_stats_tls == NULL || mpi_stats_tls_threadid != threadid)
-	{
-		xtr_MPI_stats_t *thread_stats = NULL;
-
-		pthread_mutex_lock(&mpi_stats_global_mtx);
-		if (mpi_stats_global != NULL && threadid < mpi_stats_global_size)
-		{
-			if (mpi_stats_global[threadid] == NULL)
-			{
-				mpi_stats_global[threadid] = (xtr_MPI_stats_t *)xtr_stats_MPI_new();
-			}
-			thread_stats = mpi_stats_global[threadid];
-		}
-		pthread_mutex_unlock(&mpi_stats_global_mtx);
-
-		mpi_stats_tls = thread_stats;
-		mpi_stats_tls_threadid = threadid;
-	}
-	return mpi_stats_tls;
+	return accumulator != NULL ? (xtr_MPI_stats_t *)accumulator->slots[MPI_STATS_GROUP] : NULL;
+#else
+	return NULL;
+#endif
 }
 
 /**
  * @brief Initializes the MPI statistics module.
  * 
- * Allocates the registry that holds the live statistics of every thread.
- * Each thread creates its own statistics object the first time it uses it.
+ * Reads the number of ranks in MPI_COMM_WORLD, which sizes the partner vectors
+ * of every statistics object.
  */
 void xtr_stats_MPI_init(void)
 {
-	pthread_mutex_lock(&mpi_stats_global_mtx);
-	if (mpi_stats_global == NULL)
-	{
-		mpi_stats_global_size = Backend_getMaximumOfThreads();
-		mpi_stats_global = xmalloc_and_zero(sizeof(xtr_MPI_stats_t *) * mpi_stats_global_size);
-	}
-	pthread_mutex_unlock(&mpi_stats_global_mtx);
+	mpi_stats_world_size = Extrae_get_num_tasks();
 }
 
 /**
@@ -157,44 +130,23 @@ void xtr_stats_MPI_init(void)
  * 
  * This function allocates memory for a new `xtr_MPI_stats_t` structure and initializes its fields,
  * including the `stats_mpi_thread_data_t` structure of a single thread and its associated P2P
- * partner arrays. Sets all new memory to zero.
+ * partner arrays, sized with 'mpi_stats_world_size'. Sets all new memory to zero.
  * 
  * @return xtr_runtime_stats_t* A pointer to the newly allocated and initialized statistics object.
  */
 xtr_runtime_stats_t *xtr_stats_MPI_new(void)
 {
-	int num_tasks = Extrae_get_num_tasks(); //number of tasks in MPI_COMM_WORLD
 	xtr_MPI_stats_t *mpi_stats = xmalloc( sizeof(xtr_MPI_stats_t) );
 	stats_mpi_thread_data_t *thread_data = NULL;
 
 	mpi_stats->common_stats_field.category = MPI_STATS_GROUP;
-	mpi_stats->world_size = num_tasks;
 
 	thread_data = xmalloc_and_zero(sizeof(stats_mpi_thread_data_t));
-	thread_data->p2p_partner_in = xmalloc_and_zero(num_tasks * sizeof(int));
-	thread_data->p2p_partner_out = xmalloc_and_zero(num_tasks * sizeof(int));
+	thread_data->p2p_partner_in = xmalloc_and_zero(mpi_stats_world_size * sizeof(int));
+	thread_data->p2p_partner_out = xmalloc_and_zero(mpi_stats_world_size * sizeof(int));
 	mpi_stats->common_stats_field.data = thread_data;
 
 	return (xtr_runtime_stats_t *)mpi_stats;
-}
-
-/**
- * @brief Grows the registry of per-thread MPI statistics to accommodate a new number of threads.
- * 
- * Only the registry grows; the new threads create their statistics objects on first use.
- * 
- * @param new_num_threads The new number of threads to accommodate.
- */
-void xtr_stats_MPI_change_num_threads(int new_num_threads)
-{
-	pthread_mutex_lock(&mpi_stats_global_mtx);
-	if (mpi_stats_global != NULL && new_num_threads > 0 && (unsigned int)new_num_threads > mpi_stats_global_size)
-	{
-		mpi_stats_global = xrealloc(mpi_stats_global, sizeof(xtr_MPI_stats_t *) * new_num_threads);
-		memset(&mpi_stats_global[mpi_stats_global_size], 0, (new_num_threads - mpi_stats_global_size) * sizeof(xtr_MPI_stats_t *));
-		mpi_stats_global_size = new_num_threads;
-	}
-	pthread_mutex_unlock(&mpi_stats_global_mtx);
 }
 
 /**
@@ -237,26 +189,12 @@ void xtr_stats_MPI_reset(xtr_runtime_stats_t *stats)
 		origin_data->elapsed_time[COLLECTIVE] = 0;
 		origin_data->elapsed_time[COLLECTIVE_COMM_WORLD] = 0;
 
-		for (i = 0; i < mpi_stats->world_size; i++)
+		for (i = 0; i < mpi_stats_world_size; i++)
 		{
 			origin_data->p2p_partner_in[i] = 0;
 			origin_data->p2p_partner_out[i] = 0;
 		}
 	}
-}
-
-/**
- * @brief Creates a snapshot of the calling thread's MPI statistics.
- *
- * @return Pointer to the newly created statistics object containing a copy of the calling thread's data.
- *         The object is zeroed if the calling thread has no statistics.
- */
-xtr_runtime_stats_t *xtr_stats_MPI_dup_current_stats(void)
-{
-	xtr_runtime_stats_t *new_mpi_stats = xtr_stats_MPI_new();
-
-	xtr_stats_MPI_copy_current_stats(new_mpi_stats);
-	return new_mpi_stats;
 }
 
 /**
@@ -269,8 +207,7 @@ void xtr_stats_MPI_copy(xtr_runtime_stats_t *stats_origin, xtr_runtime_stats_t *
 {
   if (TRACING_MPI_STATISTICS)
   {
-		xtr_MPI_stats_t *mpi_stats_origin = (xtr_MPI_stats_t *)stats_origin;
-		stats_mpi_thread_data_t *origin_data = mpi_stats_origin->common_stats_field.data;
+		stats_mpi_thread_data_t *origin_data = ((xtr_MPI_stats_t *)stats_origin)->common_stats_field.data;
 		stats_mpi_thread_data_t *destination_data = ((xtr_MPI_stats_t *)stats_destination)->common_stats_field.data;
 
 		if(origin_data != NULL && destination_data != NULL)
@@ -299,34 +236,12 @@ void xtr_stats_MPI_copy(xtr_runtime_stats_t *stats_origin, xtr_runtime_stats_t *
 			destination_data->elapsed_time[COLLECTIVE] = origin_data->elapsed_time[COLLECTIVE];
 			destination_data->elapsed_time[COLLECTIVE_COMM_WORLD] = origin_data->elapsed_time[COLLECTIVE_COMM_WORLD];
 
-			for(int i=0; i < mpi_stats_origin->world_size; ++i)
+			for(int i=0; i < mpi_stats_world_size; ++i)
 			{
 				destination_data->p2p_partner_in[i] = origin_data->p2p_partner_in[i];
 				destination_data->p2p_partner_out[i] = origin_data->p2p_partner_out[i];
 			}
 		}
-	}
-}
-
-/**
- * @brief Copies the calling thread's MPI statistics into a statistics object.
- *
- * Creates the calling thread's statistics if this is its first use. The destination
- * is zeroed if the calling thread has no statistics.
- *
- * @param stats_destination Pointer to the destination statistics object.
- */
-void xtr_stats_MPI_copy_current_stats(xtr_runtime_stats_t *stats_destination)
-{
-	xtr_MPI_stats_t *thread_stats = xtr_stats_MPI_get_thread_stats();
-
-	if (thread_stats != NULL)
-	{
-		xtr_stats_MPI_copy((xtr_runtime_stats_t *)thread_stats, stats_destination);
-	}
-	else
-	{
-		xtr_stats_MPI_reset(stats_destination);
 	}
 }
 
@@ -346,8 +261,7 @@ void xtr_stats_MPI_subtract(xtr_runtime_stats_t *minuend, xtr_runtime_stats_t *s
 
 	if(TRACING_MPI_STATISTICS)
 	{
-		xtr_MPI_stats_t *mpi_minuend = (xtr_MPI_stats_t *)minuend;
-		stats_mpi_thread_data_t *origin_data = mpi_minuend->common_stats_field.data;
+		stats_mpi_thread_data_t *origin_data = ((xtr_MPI_stats_t *)minuend)->common_stats_field.data;
 		stats_mpi_thread_data_t *subtrahend_data = ((xtr_MPI_stats_t *)subtrahend)->common_stats_field.data;
 		stats_mpi_thread_data_t *destination_data = ((xtr_MPI_stats_t *)destination)->common_stats_field.data;
 
@@ -372,7 +286,7 @@ void xtr_stats_MPI_subtract(xtr_runtime_stats_t *minuend, xtr_runtime_stats_t *s
 				destination_data->elapsed_time[i] = origin_data->elapsed_time[i] - subtrahend_data->elapsed_time[i];
 			}
 
-			for (i = 0; i < mpi_minuend->world_size; ++i)
+			for (i = 0; i < mpi_stats_world_size; ++i)
 			{
 				diff = origin_data->p2p_partner_in[i] - subtrahend_data->p2p_partner_in[i];
 				destination_data->p2p_partner_in[i] = diff > 0 ? diff : 0;
@@ -435,10 +349,10 @@ unsigned int xtr_stats_MPI_get_values(xtr_runtime_stats_t *stats, INT32 *out_sta
 			out_values[nevents] = elapsed_time_in_mpi;
 			out_statistic_type[nevents++] = MPI_BURST_STATS_TIME_IN_MPI;
 
-			num_partners = mpi_stats_get_num_partners(thread_data->p2p_partner_out, mpi_stats->world_size);
+			num_partners = mpi_stats_get_num_partners(thread_data->p2p_partner_out);
 			out_values[nevents] = num_partners;
 			out_statistic_type[nevents++] =MPI_BURST_STATS_P2P_OUTGOING_PARTNERS_COUNT;
-			num_partners = mpi_stats_get_num_partners(thread_data->p2p_partner_in, mpi_stats->world_size);
+			num_partners = mpi_stats_get_num_partners(thread_data->p2p_partner_in);
 			out_values[nevents] = num_partners;
 			out_statistic_type[nevents++] =MPI_BURST_STATS_P2P_INCOMING_PARTNERS_COUNT;
 		}
@@ -505,14 +419,14 @@ unsigned int xtr_stats_MPI_get_positive_values(xtr_runtime_stats_t *stats, INT32
 
 			if (mpi_stats_is_reported(MPI_BURST_STATS_P2P_INCOMING_PARTNERS_COUNT))
 			{
-				num_partners = mpi_stats_get_num_partners(thread_data->p2p_partner_in, mpi_stats->world_size);
+				num_partners = mpi_stats_get_num_partners(thread_data->p2p_partner_in);
 				if ((out_values[nevents] = num_partners) > 0)
 					out_statistic_type[nevents++] = MPI_BURST_STATS_P2P_INCOMING_PARTNERS_COUNT;
 			}
 
 			if (mpi_stats_is_reported(MPI_BURST_STATS_P2P_OUTGOING_PARTNERS_COUNT))
 			{
-				num_partners = mpi_stats_get_num_partners(thread_data->p2p_partner_out, mpi_stats->world_size);
+				num_partners = mpi_stats_get_num_partners(thread_data->p2p_partner_out);
 				if ((out_values[nevents] = num_partners) > 0)
 					out_statistic_type[nevents++] = MPI_BURST_STATS_P2P_OUTGOING_PARTNERS_COUNT;
 			}
@@ -535,7 +449,7 @@ stats_info_t *xtr_stats_MPI_get_types_and_descriptions(void)
  * UPDATE ROUTINES
  * These routines increase the statistics values of the different counters we keep track for MPI
  * These counters are divided into three categories: P2P, Collectives and Others.
- * They only touch the calling thread's statistics, cached in 'mpi_stats_tls'.
+ * They only touch the calling thread's accumulator.
 */
 
 /**
@@ -545,7 +459,7 @@ void _xtr_stats_MPI_update_P2P(UINT64 begin_time, UINT64 end_time, int partner, 
 {
 	if (TRACING_MPI_STATISTICS)
 	{
-		xtr_MPI_stats_t *thread_stats = xtr_stats_MPI_get_thread_stats();
+		xtr_MPI_stats_t *thread_stats = mpi_stats_get_accumulator();
 		if (thread_stats != NULL)
 		{
 			stats_mpi_thread_data_t *thread_data = thread_stats->common_stats_field.data;
@@ -560,7 +474,7 @@ void _xtr_stats_MPI_update_P2P(UINT64 begin_time, UINT64 end_time, int partner, 
 					if (partner != MPI_PROC_NULL && partner != MPI_ANY_SOURCE && 
 							partner != MPI_UNDEFINED)
 					{
-							if (partner < thread_stats->world_size)
+							if (partner < mpi_stats_world_size)
 									thread_data->p2p_partner_in[partner] ++;
 					}
 			}
@@ -571,7 +485,7 @@ void _xtr_stats_MPI_update_P2P(UINT64 begin_time, UINT64 end_time, int partner, 
 					if (partner != MPI_PROC_NULL && partner != MPI_ANY_SOURCE && 
 							partner != MPI_UNDEFINED)
 					{
-							if (partner < thread_stats->world_size)
+							if (partner < mpi_stats_world_size)
 									thread_data->p2p_partner_out[partner] ++;
 					}
 			}
@@ -588,7 +502,7 @@ void _xtr_stats_MPI_update_collective(UINT64 begin_time, UINT64 end_time, int in
 {
 	if (TRACING_MPI_STATISTICS)
 	{
-		xtr_MPI_stats_t *thread_stats = xtr_stats_MPI_get_thread_stats();
+		xtr_MPI_stats_t *thread_stats = mpi_stats_get_accumulator();
 		if (thread_stats != NULL)
 		{
 			stats_mpi_thread_data_t *thread_data = thread_stats->common_stats_field.data;
@@ -607,7 +521,7 @@ void _xtr_stats_MPI_update_collective(UINT64 begin_time, UINT64 end_time, int in
 			DEBUG_MSG("[TID:%d THD:%d] updated MPI COLLECTIVE statistics. input_size %d output_size %d. aculumated %d",
 				TASKID, THREADID, input_size, output_size, thread_data->collective_communications);
 
-			if (thread_stats->world_size == comm_size)
+			if (mpi_stats_world_size == comm_size)
 			{
 				thread_data->elapsed_time[COLLECTIVE_COMM_WORLD] += end_time-begin_time;
 				thread_data->collective_world_communications ++;
@@ -631,7 +545,7 @@ void _xtr_stats_MPI_update_other(UINT64 begin_time, UINT64 end_time )
 {
 	if (TRACING_MPI_STATISTICS)
 	{
-		xtr_MPI_stats_t *thread_stats = xtr_stats_MPI_get_thread_stats();
+		xtr_MPI_stats_t *thread_stats = mpi_stats_get_accumulator();
 		if (thread_stats != NULL)
 		{
 			stats_mpi_thread_data_t *thread_data = thread_stats->common_stats_field.data;
@@ -648,11 +562,11 @@ void _xtr_stats_MPI_update_other(UINT64 begin_time, UINT64 end_time )
 /**
  * @brief returns the number of partners present in a given partner vector
  */
-static unsigned int mpi_stats_get_num_partners(int *partners_vector, int world_size)
+static unsigned int mpi_stats_get_num_partners(int *partners_vector)
 {
 	unsigned int num_partners = 0;
 
-	for (int i = 0; i < world_size; i++)
+	for (int i = 0; i < mpi_stats_world_size; i++)
 	{
 		if (partners_vector[i] > 0) num_partners++;
 	}
@@ -680,25 +594,6 @@ void xtr_stats_MPI_free(xtr_runtime_stats_t *stats)
 		xfree(thread_data);
 	}
 	xfree(mpi_stats);
-}
-
-/**
- * @brief Frees the live MPI statistics of every thread and the registry that holds them.
- *
- * @note No thread may update MPI statistics after this call.
- */
-void xtr_stats_MPI_finalize(void)
-{
-	pthread_mutex_lock(&mpi_stats_global_mtx);
-	for (unsigned int i = 0; i < mpi_stats_global_size; ++i)
-	{
-		xtr_stats_MPI_free((xtr_runtime_stats_t *)mpi_stats_global[i]);
-	}
-	xfree(mpi_stats_global);
-	mpi_stats_global_size = 0;
-	pthread_mutex_unlock(&mpi_stats_global_mtx);
-
-	mpi_stats_tls = NULL;
 }
 
 /**

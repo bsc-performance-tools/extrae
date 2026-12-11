@@ -49,12 +49,14 @@ typedef struct
 	pthread_t pthread_id;
 	char *thread_name;
 	struct HWC_thread_data *hwc; /* Owned by the hardware-counter module. */
+	struct burst_mode_st *burst; /* Owned by the burst module. */
+	struct xtr_stats *stats;     /* Owned by the stats module: accumulator of runtime statistics. */
 } Extrae_thread_trace_data_t;
 
 #if defined(__cplusplus)
 extern "C" {
 #endif
-/* Return the tracing record for this ID, or NULL if it is unavailable. */
+/* Return the thread data for this ID, or NULL if it is unavailable. */
 Extrae_thread_trace_data_t *get_thread_trace_data (unsigned thread_id);
 int Extrae_Flush_Wrapper (Buffer_t *buffer);
 #if defined(__cplusplus)

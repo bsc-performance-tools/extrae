@@ -85,21 +85,19 @@ typedef struct stats_mpi_thread_data
 /**
  * Statistic object, first field is 'xtr_runtime_stats_t' as required by the stats manager.
  * 'common_stats_field.data' points to the 'stats_mpi_thread_data_t' of a single thread.
+ * The partner vectors of every object have the same length, the number of ranks in
+ * MPI_COMM_WORLD read once when the module is initialized.
  */
 typedef struct xtr_MPI_stats
 {
   xtr_runtime_stats_t common_stats_field; // Common statistics fields required by the stats manager
-  int world_size;                         // Number of ranks in MPI_COMM_WORLD (length of the partner vectors)
 } xtr_MPI_stats_t;
 
 
 void xtr_stats_MPI_init( void );
-void xtr_stats_MPI_change_num_threads( int new_num_threads );
 xtr_runtime_stats_t *xtr_stats_MPI_new( void );
 void xtr_stats_MPI_reset( xtr_runtime_stats_t *stats );
-xtr_runtime_stats_t *xtr_stats_MPI_dup_current_stats( void );
 void xtr_stats_MPI_copy( xtr_runtime_stats_t *stats_origin, xtr_runtime_stats_t *stats_destination );
-void xtr_stats_MPI_copy_current_stats( xtr_runtime_stats_t *stats_destination );
 void xtr_stats_MPI_subtract( xtr_runtime_stats_t *minuend, xtr_runtime_stats_t *subtrahend, xtr_runtime_stats_t *destination );
 unsigned int xtr_stats_MPI_get_values( xtr_runtime_stats_t *stats, INT32 *out_statistic_type, UINT64 *out_values );
 unsigned int xtr_stats_MPI_get_positive_values( xtr_runtime_stats_t *stats, INT32 *out_statistic_type, UINT64 *out_values );
@@ -110,7 +108,6 @@ void _xtr_stats_MPI_update_collective( UINT64 begin_time, UINT64 end_time, int i
 void _xtr_stats_MPI_update_other( UINT64 begin_time, UINT64 end_time );
 
 void xtr_stats_MPI_free( xtr_runtime_stats_t *stats );
-void xtr_stats_MPI_finalize( void );
 void xtr_print_debug_mpi_stats( xtr_runtime_stats_t *stats );
 
 #if defined(HAVE_BURST)

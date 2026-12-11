@@ -2193,12 +2193,6 @@ unsigned Backend_ChangeNumberOfThreads (unsigned numberofthreads, int increase_b
 			/* Set the starting tracing mode for the new threads. */
 			Trace_Mode_reInitialize (old_num_threads, new_num_threads);
 
-#if defined(HAVE_BURST)
-			/* Make room for the new threads in burst mode and statistics. */
-			xtr_burst_realloc(new_num_threads);
-			xtr_stats_change_num_threads(new_num_threads);
-#endif
-
 #if USE_HARDWARE_COUNTERS
 			/* Prepare hardware counters for the new threads. */
 			HWC_Restart_Counters (old_num_threads, new_num_threads);

@@ -86,7 +86,7 @@ typedef struct stats_omp_thread_data
  * Specifically, 'common_stats_fields.data' points to one 'stats_omp_thread_data_t' structure.
  * 
  * The 'open_regions_stack' field tracks the nested OpenMP region calls of that thread.
- * It is only allocated for the live statistics of a thread, snapshots leave it NULL.
+ * The accumulator of a thread creates it on its first region entry. Snapshots leave it NULL.
  */
 typedef struct xtr_OpenMP_stats
 {
@@ -95,13 +95,9 @@ typedef struct xtr_OpenMP_stats
 } xtr_OpenMP_stats_t;
 
 
-void xtr_stats_OMP_init( void );
-void xtr_stats_OMP_change_num_threads( int new_num_threads );
 xtr_runtime_stats_t *xtr_stats_OMP_new( void );
 void xtr_stats_OMP_reset( xtr_runtime_stats_t *stats );
-xtr_runtime_stats_t *xtr_stats_OMP_dup_current_stats( void );
 void xtr_stats_OMP_copy( xtr_runtime_stats_t *stats_origin, xtr_runtime_stats_t *stats_destination );
-void xtr_stats_OMP_copy_current_stats( xtr_runtime_stats_t *stats_destination );
 void xtr_stats_OMP_subtract( xtr_runtime_stats_t *minuend, xtr_runtime_stats_t *subtrahend, xtr_runtime_stats_t *destination );
 unsigned int xtr_stats_OMP_get_values( xtr_runtime_stats_t *stats, INT32 *out_statistic_type, UINT64 *out_values );
 unsigned int xtr_stats_OMP_get_positive_values( xtr_runtime_stats_t *stats, INT32 *out_statistic_type, UINT64 *out_values );
@@ -115,7 +111,6 @@ void xtr_stats_OMP_update_overhead_entry(void);
 void xtr_stats_OMP_update_overhead_exit(void);
 
 void xtr_stats_OMP_free( xtr_runtime_stats_t *stats );
-void xtr_stats_OMP_finalize( void );
 void xtr_print_debug_omp_stats( xtr_runtime_stats_t *stats );
 
 #endif /* End of OMP_STATS_DEFINED */
