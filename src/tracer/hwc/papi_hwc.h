@@ -31,7 +31,6 @@
 
 void HWCBE_PAPI_Initialize (int TRCOptions);
 int HWCBE_PAPI_Init_Thread (UINT64 time, int threadid, int forked);
-int HWCBE_PAPI_Allocate_eventsets_per_thread (int num_set, int old_thread_num, int new_thread_num);
 
 int HWCBE_PAPI_Start_Set (UINT64 countglops, UINT64 time, int numset, int threadid);
 int HWCBE_PAPI_Stop_Set (UINT64 time, int numset, int threadid);
@@ -72,10 +71,5 @@ HWC_Definition_t *HWCBE_PAPI_GetCounterDefinitions(unsigned *count);
 	for (cc = nc; cc < MAX_HWC; cc++)                                            \
 		values_ptr[cc] = (long long) (NO_COUNTER);                               \
 }
-
-/**
- * Returns the EventSet of the given thread for the current set.
- */
-#define HWCEVTSET(tid) (HWC_sets[HWC_Get_Current_Set(tid)].eventsets[tid])
 
 #endif /* __PAPI_HWC_H__ */

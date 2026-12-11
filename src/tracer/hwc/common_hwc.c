@@ -498,11 +498,6 @@ void HWC_Start_Counters (int num_threads, UINT64 time, int forked)
  */
 void HWC_Restart_Counters (int old_num_threads, int new_num_threads)
 {
-#if defined(PAPI_COUNTERS)
-	for (int i = 0; i < HWC_num_sets; i++)
-		HWCBE_PAPI_Allocate_eventsets_per_thread (i, old_num_threads, new_num_threads);
-#endif
-
 	if (HWC_num_sets > 0)
 		HWC_Prepare_Thread_Data (old_num_threads, new_num_threads);
 }

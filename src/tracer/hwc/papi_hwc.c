@@ -148,16 +148,20 @@ HWC_Definition_t *HWCBE_PAPI_GetCounterDefinitions(unsigned *count)
 # error "-DNEW_HWC_SYSTEM requires PAPI v3 support"
 #endif
 
-int HWCBE_PAPI_Allocate_eventsets_per_thread (int num_set, int old_thread_num, int new_thread_num)
+/* Get the handle for the given set. */
+static inline int _papi_get_event_set (const HWC_thread_data_t *hwc, int set)
 {
-	int i;
+	if (hwc->eventsets == NULL)
+		return PAPI_NULL;
 
-	HWC_sets[num_set].eventsets = (int *) xrealloc (HWC_sets[num_set].eventsets, sizeof(int)*new_thread_num);
+	return hwc->eventsets[set];
+}
 
-	for (i = old_thread_num; i < new_thread_num; i++)
-		HWC_sets[num_set].eventsets[i] = PAPI_NULL;
-
-	return TRUE;
+/* Get the handle for the thread's current set. */
+static inline int _papi_get_current_event_set (unsigned tid)
+{
+	const HWC_thread_data_t *hwc = HWC_Get_Thread_Data(tid);
+	return _papi_get_event_set(hwc, hwc->current_set);
 }
 
 #if defined(PAPI_SAMPLING_SUPPORT)
@@ -243,7 +247,6 @@ int HWCBE_PAPI_Add_Set (int pretended_set, int rank, int ncounters, char **count
 
 	/* Initialize this set */
 	HWC_sets[num_set].num_counters = 0;
-	HWC_sets[num_set].eventsets = NULL;
 #if defined(PAPI_SAMPLING_SUPPORT)
 	HWC_sets[num_set].OverflowCounter = NULL;
 	HWC_sets[num_set].OverflowValue = NULL;
@@ -399,8 +402,6 @@ int HWCBE_PAPI_Add_Set (int pretended_set, int rank, int ncounters, char **count
 		HWC_sets[num_set].domain = PAPI_DOM_USER;
 	}
 
-	HWCBE_PAPI_Allocate_eventsets_per_thread (num_set, 0, Backend_getMaximumOfThreads());
-
 	if (is_topdown_set)
 	{
 		/* Store the TopDown set index so it can remain active during rotation. */
@@ -466,20 +467,20 @@ int HWCBE_PAPI_Start_Set (UINT64 countglops, UINT64 time, int numset, int thread
 	if (numset < 0 || numset >= HWC_num_sets)
 		return FALSE;
 
+	HWC_thread_data_t *hwc = HWC_Get_Thread_Data(threadid);
+	int eventset = _papi_get_event_set(hwc, numset);
+
 	HWC_current_changeat = HWC_sets[numset].change_at;
 	HWC_current_changetype = HWC_sets[numset].change_type;
-	HWC_Get_Thread_Data(threadid)->timebegin = time;
-	HWC_Get_Thread_Data(threadid)->glopsbegin = countglops;
-
-	/* Mark this counter set as the current set */
-	HWCEVTSET(threadid) = HWC_sets[numset].eventsets[threadid];
+	hwc->timebegin = time;
+	hwc->glopsbegin = countglops;
 
 #if defined(PAPI_SAMPLING_SUPPORT)
 	for (i = 0; i < HWC_sets[numset].NumOverflows; i++)
 	{
 		if (HWC_sets[numset].OverflowCounter[i] != NO_COUNTER)
 		{
-			rc = PAPI_overflow (HWCEVTSET(threadid), HWC_sets[numset].OverflowCounter[i],
+			rc = PAPI_overflow (eventset, HWC_sets[numset].OverflowCounter[i],
 			  HWC_sets[numset].OverflowValue[i], 0, PAPI_sampling_handler);
 			if (rc < 0)
 			{
@@ -492,7 +493,7 @@ int HWCBE_PAPI_Start_Set (UINT64 countglops, UINT64 time, int numset, int thread
 	}
 #endif
 
-	rc = PAPI_start (HWCEVTSET(threadid));
+	rc = PAPI_start (eventset);
  	if (rc == PAPI_OK)
 	{
 		TRACE_EVENT (time, HWC_CHANGE_EV, numset);
@@ -535,7 +536,7 @@ int HWCBE_PAPI_Stop_Set (UINT64 time, int numset, int threadid)
 	if (numset < 0 || numset >= HWC_num_sets)
 		return FALSE;
 
-	rc = PAPI_stop (HWC_sets[numset].eventsets[threadid], values);
+	rc = PAPI_stop (_papi_get_event_set(HWC_Get_Thread_Data(threadid), numset), values);
 	if (rc != PAPI_OK)
 	{
 		fprintf (stderr, PACKAGE_NAME": PAPI_stop failed for thread %d! (error = %d)\n", threadid, rc);
@@ -551,33 +552,42 @@ int HWCBE_PAPI_Stop_Set (UINT64 time, int numset, int threadid)
 
 void HWCBE_PAPI_CleanUp (unsigned nthreads)
 {
-	if (PAPI_is_initialized())
-	{
-		int state;
-		int i;
-		unsigned t;
+	int papi_initialized = PAPI_is_initialized();
 
-		for (i = 0; i < HWC_num_sets; i++)
+	for (unsigned t = 0; t < nthreads; t++)
+	{
+		Extrae_thread_trace_data_t *thread = get_thread_trace_data(t);
+		/* A tracing slot can exist even if its thread never used counters. */
+		if (thread == NULL || thread->hwc == NULL || thread->hwc->eventsets == NULL)
+			continue;
+
+		int *eventsets = thread->hwc->eventsets;
+		if (papi_initialized)
 		{
-			for (t = 0; t < nthreads; t++)
+			for (int i = 0; i < HWC_num_sets; i++)
 			{
+				int state;
+				int eventset = eventsets[i];
 				/* Some threads may not have created this EventSet, so skip invalid entries. */
-				if (HWC_sets[i].eventsets[t] != PAPI_NULL)
+				if (eventset != PAPI_NULL)
 				{
 					/* Stop each running EventSet, including TopDown, before destroying it. */
-					if (PAPI_state (HWC_sets[i].eventsets[t], &state) == PAPI_OK &&
+					if (PAPI_state (eventset, &state) == PAPI_OK &&
 						(state & PAPI_RUNNING))
-						PAPI_stop (HWC_sets[i].eventsets[t], NULL);
+						PAPI_stop (eventset, NULL);
 
-					PAPI_cleanup_eventset (HWC_sets[i].eventsets[t]);
-					PAPI_destroy_eventset (&HWC_sets[i].eventsets[t]);
+					PAPI_cleanup_eventset (eventset);
+					PAPI_destroy_eventset (&eventsets[i]);
 				}
 			}
-			xfree (HWC_sets[i].eventsets);
 		}
+		xfree (thread->hwc->eventsets);
+	}
 
+	if (papi_initialized)
+	{
 #if defined(PAPI_SAMPLING_SUPPORT)
-		for (i = 0; i < HWC_num_sets; i++)
+		for (int i = 0; i < HWC_num_sets; i++)
 		{
 			/* Free extra allocated memory */
 			if (HWC_sets[i].NumOverflows > 0)
@@ -657,21 +667,33 @@ int HWCBE_PAPI_Init_Thread (UINT64 time, int threadid, int forked)
 	if (HWC_num_sets <= 0)
 		return FALSE;
 
+	HWC_thread_data_t *hwc = HWC_Get_Thread_Data(threadid);
+	int *eventsets = hwc->eventsets;
+
+	/* Give this thread one handle per configured set. Adding another thread
+	   won't move the entries that PAPI writes to for this thread. */
+	if (eventsets == NULL)
+	{
+		eventsets = xmalloc ((size_t)HWC_num_sets * sizeof(*eventsets));
+		for (i = 0; i < HWC_num_sets; i++)
+			eventsets[i] = PAPI_NULL;
+		hwc->eventsets = eventsets;
+	}
+
 	/* A forked child must recreate the PAPI EventSets inherited from its parent. */
 	if (forked)
 	{
 		for (i = 0; i < HWC_num_sets; i++)
 		{
-			/* Recreate each inherited EventSet after fork because PAPI cannot reuse it. */
-			if (HWC_sets[i].eventsets[threadid] != PAPI_NULL)
+			if (eventsets[i] != PAPI_NULL)
 			{
-				PAPI_stop (HWC_sets[i].eventsets[threadid], NULL);
-				rc = PAPI_cleanup_eventset (HWC_sets[i].eventsets[threadid]);
+				PAPI_stop (eventsets[i], NULL);
+				rc = PAPI_cleanup_eventset (eventsets[i]);
 				if (rc == PAPI_OK)
-					PAPI_destroy_eventset (&HWC_sets[i].eventsets[threadid]);
+					PAPI_destroy_eventset (&eventsets[i]);
 			}
 
-			HWC_sets[i].eventsets[threadid] = PAPI_NULL;
+			eventsets[i] = PAPI_NULL;
 		}
 	}
 
@@ -680,7 +702,7 @@ int HWCBE_PAPI_Init_Thread (UINT64 time, int threadid, int forked)
 		for (i = 0; i < HWC_num_sets; i++)
 		{
 			/* Create the eventset. Each thread will create its own eventset */
-			rc = PAPI_create_eventset (&(HWC_sets[i].eventsets[threadid]));
+			rc = PAPI_create_eventset (&eventsets[i]);
 			if (PAPI_OK != rc)
 			{
 				fprintf (stderr, PACKAGE_NAME": Error! Unable to create eventset (%d of %d) in task %d, thread %d\n", i+1, HWC_num_sets, TASKID, threadid);
@@ -692,7 +714,7 @@ int HWCBE_PAPI_Init_Thread (UINT64 time, int threadid, int forked)
 			{
 				if (HWC_sets[i].counters[j] != NO_COUNTER)
 				{
-					rc = PAPI_add_event (HWC_sets[i].eventsets[threadid], HWC_sets[i].counters[j]);
+					rc = PAPI_add_event (eventsets[i], HWC_sets[i].counters[j]);
 					if (rc != PAPI_OK)
 					{
 						char EventName[PAPI_MAX_STR_LEN];
@@ -703,8 +725,8 @@ int HWCBE_PAPI_Init_Thread (UINT64 time, int threadid, int forked)
 						if (i == TopDown_set_index)
 						{
 							/* Disable only this thread's TopDown EventSet without changing the shared counter layout. */
-							PAPI_cleanup_eventset (HWC_sets[i].eventsets[threadid]);
-							PAPI_destroy_eventset (&HWC_sets[i].eventsets[threadid]);
+							PAPI_cleanup_eventset (eventsets[i]);
+							PAPI_destroy_eventset (&eventsets[i]);
 							break;
 						}
 						HWC_sets[i].counters[j] = NO_COUNTER;
@@ -741,7 +763,7 @@ int HWCBE_PAPI_Init_Thread (UINT64 time, int threadid, int forked)
 			}
 
 			/* Skip this EventSet if it was not created. */
-			if (HWC_sets[i].eventsets[threadid] == PAPI_NULL)
+			if (eventsets[i] == PAPI_NULL)
 				continue;
 
 			// This used to be in Backend_preInitialize for the main thread to emit the HWC_DEF_EV events,
@@ -766,7 +788,7 @@ int HWCBE_PAPI_Init_Thread (UINT64 time, int threadid, int forked)
 			/* PAPI domains only apply to the CPU perf_event component. */
 #if defined(PAPI_VERSION) && (PAPI_VERSION_MAJOR(PAPI_VERSION) >= 4)
 			{
-				int cid = PAPI_get_eventset_component(HWC_sets[i].eventsets[threadid]);
+				int cid = PAPI_get_eventset_component(eventsets[i]);
 				const PAPI_component_info_t *info = PAPI_get_component_info(cid);
 
 				if (strcmp(info->name, "perf_event") != 0)
@@ -779,7 +801,7 @@ int HWCBE_PAPI_Init_Thread (UINT64 time, int threadid, int forked)
 				PAPI_option_t options;
 
 				xmemset (&options, 0, sizeof(options));
-				options.domain.eventset = HWC_sets[i].eventsets[threadid];
+				options.domain.eventset = eventsets[i];
 				options.domain.domain = HWC_sets[i].domain;
 				rc = PAPI_set_opt (PAPI_DOMAIN, &options);
 				if (rc != PAPI_OK)
@@ -791,7 +813,7 @@ int HWCBE_PAPI_Init_Thread (UINT64 time, int threadid, int forked)
 	if (HWC_TopDown_Enabled())
 	{
 		/* Start the permanent TopDown EventSet for this thread. */
-		int topdown_eventset = HWC_sets[TopDown_set_index].eventsets[threadid];
+		int topdown_eventset = eventsets[TopDown_set_index];
 
 		if (topdown_eventset != PAPI_NULL)
 		{
@@ -801,22 +823,22 @@ int HWCBE_PAPI_Init_Thread (UINT64 time, int threadid, int forked)
 				/* Discard the EventSet if it cannot be started. */
 				fprintf (stderr, PACKAGE_NAME": Error starting TopDown PAPI EventSet for task %d, thread %d (%s)\n", TASKID, threadid, PAPI_strerror(rc));
 				PAPI_cleanup_eventset (topdown_eventset);
-				PAPI_destroy_eventset (&HWC_sets[TopDown_set_index].eventsets[threadid]);
+				PAPI_destroy_eventset (&eventsets[TopDown_set_index]);
 			}
 		}
 	}
 	/* Start the rotating set only when normal counters are configured. */
 	if (HWC_num_rotating_sets > 0)
-		HWC_Get_Thread_Data(threadid)->initialized = HWCBE_PAPI_Start_Set (0, time, HWC_Get_Thread_Data(threadid)->current_set, threadid);
+		hwc->initialized = HWCBE_PAPI_Start_Set (0, time, hwc->current_set, threadid);
 	else
-		HWC_Get_Thread_Data(threadid)->initialized = HWC_TopDown_Enabled() &&
-			(HWC_sets[TopDown_set_index].eventsets[threadid] != PAPI_NULL);
+		hwc->initialized = HWC_TopDown_Enabled() &&
+			(eventsets[TopDown_set_index] != PAPI_NULL);
 
 #if defined(ENABLE_PEBS_SAMPLING)                                               
 	    Extrae_IntelPEBS_startSampling();                                              
 #endif                                                                          
 
-	return HWC_Get_Thread_Data(threadid)->initialized;
+	return hwc->initialized;
 }
 
 /* Read TopDown counters and emit their packed events. */
@@ -836,7 +858,7 @@ int HWCBE_PAPI_Emit_TopDown_Counters (unsigned int tid, UINT64 time)
 	for (counter = 0; counter < MAX_HWC_IN_SET; counter++)
 		scaled_values[counter] = NO_COUNTER;
 
-	topdown_eventset = HWC_sets[TopDown_set_index].eventsets[tid];
+	topdown_eventset = _papi_get_event_set(HWC_Get_Thread_Data(tid), TopDown_set_index);
 	if (topdown_eventset == PAPI_NULL)
 		return FALSE;
 
@@ -888,7 +910,7 @@ int HWCBE_PAPI_Read (unsigned int tid, long long *store_buffer)
 	/* TopDown-only configurations have no normal rotating EventSet to read. */
 	if (HWC_num_rotating_sets > 0)
 	{
-		int rotating_eventset = HWCEVTSET(tid);
+		int rotating_eventset = _papi_get_current_event_set(tid);
 
 		if (PAPI_read(rotating_eventset, store_buffer) != PAPI_OK)
 		{
@@ -911,7 +933,7 @@ int HWCBE_PAPI_Read (unsigned int tid, long long *store_buffer)
 	int rotating_eventset = PAPI_NULL;
 
 	if (HWC_num_rotating_sets > 0)
-		rotating_eventset = HWCEVTSET(tid);
+		rotating_eventset = _papi_get_current_event_set(tid);
 
 	if (rotating_eventset != PAPI_NULL && !__in_PAPI_read_BG)
 	{
@@ -951,16 +973,18 @@ int HWCBE_PAPI_Get_Counter_Name (int counter_code, char *out_name_buffer, size_t
 
 int HWCBE_PAPI_Reset (unsigned int tid)
 {
-	int reset_succeeded = TRUE;
-
 	/* Reset the normal rotating EventSet only when it exists. */
-	if (HWC_num_rotating_sets > 0 && PAPI_reset(HWCEVTSET(tid)) != PAPI_OK)
+	if (HWC_num_rotating_sets <= 0)
+		return TRUE;
+
+	int eventset = _papi_get_current_event_set(tid);
+	if (PAPI_reset(eventset) != PAPI_OK)
 	{
-		fprintf (stderr, PACKAGE_NAME": PAPI_reset failed for thread %d evtset %d (%s:%d)\n", \
-			tid, HWCEVTSET(tid), __FILE__, __LINE__);
-		reset_succeeded = FALSE;
+		fprintf (stderr, PACKAGE_NAME": PAPI_reset failed for thread %d evtset %d (%s:%d)\n",
+			tid, eventset, __FILE__, __LINE__);
+		return FALSE;
 	}
-	return reset_succeeded;
+	return TRUE;
 }
 
 /* Accumulation is only valid for the normal rotating EventSet. */
@@ -969,10 +993,11 @@ int HWCBE_PAPI_Accum (unsigned int tid, long long *store_buffer)
 	if (HWC_num_rotating_sets <= 0)
 		return FALSE;
 
-	if (PAPI_accum(HWCEVTSET(tid), store_buffer) != PAPI_OK)
+	int eventset = _papi_get_current_event_set(tid);
+	if (PAPI_accum(eventset, store_buffer) != PAPI_OK)
 	{
-		fprintf (stderr, PACKAGE_NAME": PAPI_accum failed for thread %d evtset %d (%s:%d)\n", \
-			tid, HWCEVTSET(tid), __FILE__, __LINE__);
+		fprintf (stderr, PACKAGE_NAME": PAPI_accum failed for thread %d evtset %d (%s:%d)\n",
+			tid, eventset, __FILE__, __LINE__);
 		return 0;		
 	}
 	return 1;

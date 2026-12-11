@@ -42,7 +42,6 @@ struct HWC_Set_t
 {
 #if defined(PAPI_COUNTERS)
     int domain;
-    int *eventsets;
 #elif defined(PMAPI_COUNTERS)
     pm_prog_t pmprog;
     int group;
@@ -87,6 +86,9 @@ typedef struct HWC_thread_data
 	unsigned long long glopsbegin;
 	long long accumulated[MAX_HWC];
 	int accumulated_valid;
+#if defined(PAPI_COUNTERS)
+	int *eventsets; /* One handle per configured counter set. */
+#endif
 } HWC_thread_data_t;
 
 HWC_thread_data_t *HWC_Get_Thread_Data (unsigned threadid);
