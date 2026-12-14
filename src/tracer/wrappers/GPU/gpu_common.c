@@ -49,7 +49,7 @@
 #define HOST_NAME_MAX 512
 #endif
 
-//#define SHOW_UUID_STR //Append uuid string at the end of the label eg: D1-S1-abc1234ab
+#define SHOW_UUID_STR //Append uuid string at the end of the label eg: D1-S1-abc1234ab
 //#define USE_FULL_GPU_UUID //Select between short or long uuid eg: abc1234ab (short) | abca-12ab-41ca-abc1412bc (long)
 
 /**
