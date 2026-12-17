@@ -112,12 +112,13 @@ To optionally collect uncore counter data for PROFET analysis, the user needs to
     <counters enabled="yes">
       <cpu ...
       </cpu>
-      <uncore enabled="yes" period="10m">
+      <uncore enabled="yes">
         UNC_M_CAS_COUNT:RD, UNC_M_CAS_COUNT:WR
       </uncore>
       ...
     </counters>
 ```
+Uncore counters are sampled every ```10m``` by default. To change the period, set the environment variable ```EXTRAE_UNCORE_PERIOD``` (e.g. ```export EXTRAE_UNCORE_PERIOD=1m```).
 
 2. Use the new launcher script ```extrae-uncore``` with the ```--dry-run``` flag to estimate the necessary additional resources to collect uncore data. We also recommend to add the ```--balance``` flag, which assigns the same number of processes to each socket of the node to avoid imbalances.
 ```

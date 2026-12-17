@@ -296,6 +296,13 @@ if not os.path.isfile(Preload_app):
           "'. Please choose from the ones available at @sub_LIBDIR@.")
     sys.exit(-1)
 
+# Sampling period of the uncore readers
+Uncore_period = os.getenv('EXTRAE_UNCORE_PERIOD') or '10m'
+if not re.match(r'^[1-9][0-9]*(ns|us|ms|[numsSMHD])?$', Uncore_period):
+    print("ERROR: Invalid EXTRAE_UNCORE_PERIOD '" + Uncore_period +
+          "'. Please specify a positive number with time units (e.g. 10m).")
+    sys.exit(-1)
+
 if i_am_master_process():
 
     # See if papi_native_avail is usable
@@ -326,7 +333,6 @@ if i_am_master_process():
 
     if (uncore_tag != None):
         enabled = uncore_tag.get('enabled')
-        period = uncore_tag.get('period')
         counter_list = uncore_tag.text
 
         if (enabled == "yes") and (counter_list):
@@ -338,7 +344,6 @@ if i_am_master_process():
 
     if (network_tag != None):
         enabled = network_tag.get('enabled')
-        period = network_tag.get('period')
         legacy_driver = network_tag.get('legacy_driver')
         counter_list = network_tag.text
 
@@ -482,7 +487,7 @@ if i_am_master_process():
                     lines = template.readlines()
                     for line in lines:
                         line = re.sub(r'@sub_COUNTER_SETS@', Sets_str, line)
-                        line = re.sub(r'@sub_SAMPLING_PERIOD@', '10m', line)
+                        line = re.sub(r'@sub_SAMPLING_PERIOD@', Uncore_period, line)
                         line = re.sub(r'@sub_READER_ID@', '', line)
                         extrae_uncore_xml.write(line)
         else:
@@ -495,7 +500,7 @@ if i_am_master_process():
                         for line in lines:
                             line = re.sub(r'@sub_COUNTER_SETS@', Sets[i], line)
                             line = re.sub(
-                                r'@sub_SAMPLING_PERIOD@', '10m', line)
+                                r'@sub_SAMPLING_PERIOD@', Uncore_period, line)
                             line = re.sub(r'@sub_READER_ID@', suffix, line)
                             extrae_uncore_xml.write(line)
 
