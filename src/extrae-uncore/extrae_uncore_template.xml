@@ -17,14 +17,14 @@
   </counters>
 
   <storage enabled="yes">
-    <trace-prefix enabled="yes">TRACE-UNCORE@sub_READER_ID@</trace-prefix>
+    <trace-prefix enabled="yes">@sub_TRACE_PREFIX@</trace-prefix>
     <size enabled="no">5</size>
     <temporal-directory enabled="no">/scratch</temporal-directory>
     <final-directory enabled="no">/scratch</final-directory>
   </storage>
 
   <buffer enabled="yes">
-    <size enabled="yes">5000000</size>
+    <size enabled="yes">@sub_BUFFER_SIZE@</size>
     <circular enabled="no" />
   </buffer>
 

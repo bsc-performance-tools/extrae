@@ -1503,7 +1503,13 @@ static void Parse_XML_Counters (int rank, int world_size, xmlDocPtr xmldoc, xmlN
 		}
 		else if (!xmlStrcasecmp (tag->name, TRACE_UNCORE))
 		{
-			// This is only considered by the new launcher
+			/* Read by extrae-uncore, and by the MPI tracing library to start the readers */
+			xmlChar *enabled = xmlGetProp_env (rank, tag, TRACE_ENABLED);
+			xmlChar *counters = xmlNodeListGetString_env (rank, xmldoc, tag->xmlChildrenNode, 1);
+			Extrae_set_UncoreRequested (enabled != NULL && !xmlStrcasecmp (enabled, xmlYES) &&
+			  counters != NULL && xmlStrlen (counters) > 0);
+			XML_FREE(counters);
+			XML_FREE(enabled);
 		}
 		else if (!xmlStrcasecmp (tag->name, TRACE_NETWORK))
 		{
