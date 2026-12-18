@@ -93,6 +93,18 @@ static unsigned xtr_set_taskid ()
 	char *envread = NULL;
 	unsigned int localid = 0;
 
+	/* Uncore readers started by the MPI tracing library */
+	char *uncore_taskid = getenv("EXTRAE_UNCORE_TASKID");
+	char *uncore_num_tasks = getenv("EXTRAE_UNCORE_NUM_TASKS");
+	if ((getenv("EXTRAE_UNCORE_SERVICE_WORKER") != NULL) &&
+	    (uncore_taskid != NULL) && (uncore_num_tasks != NULL))
+	{
+		xtr_taskid = (unsigned int)strtoul(uncore_taskid, NULL, 10);
+		xtr_num_tasks = (unsigned int)strtoul(uncore_num_tasks, NULL, 10);
+		get_task_num = xtr_get_taskid;
+		return xtr_taskid;
+	}
+
 	while (i < NUM_RANK_ENVVARS)
 	{
 		envread = getenv(rank_envvars[i]);

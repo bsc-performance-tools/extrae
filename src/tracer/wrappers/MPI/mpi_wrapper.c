@@ -62,6 +62,7 @@
 #include "xalloc.h"
 #include "utils_mpi.h"
 #include "mpi_wrapper.h"
+#include "mpi_uncore.h"
 #include "wrapper.h"
 #include "clock.h"
 #include "signals.h"
@@ -169,6 +170,8 @@ Extrae_MPI_Finish(short int simulate_output, void* rv)
 		/* Run only when not already finalized */
 		if (!flag)
 		{
+			Uncore_Readers_Finish ();
+
 # ifdef WITH_PMPI_HOOK
 			int (*real_mpi_finalize)() = NULL;
 			real_mpi_finalize = dlsym(RTLD_NEXT, "MPI_Finalize");
@@ -207,6 +210,8 @@ Extrae_MPI_Finish(short int simulate_output, void* rv)
 		/* Run only when not already finalized */
 		if (!flag)
 		{
+			Uncore_Readers_Finish ();
+
 #ifdef WITH_PMPI_HOOK
 			int (*real_mpi_finalize)() = NULL;
 			real_mpi_finalize = dlsym(RTLD_NEXT, "MPI_Finalize");
@@ -672,6 +677,9 @@ void MPI_remove_file_list (int all)
 
 char **TasksNodes = NULL;
 
+int NodeIndex = 0;
+int IsFirstRankOnNode = FALSE;
+
 static void Gather_Nodes_Info (void)
 {
 	unsigned u;
@@ -721,6 +729,12 @@ static void Gather_Nodes_Info (void)
 			numNodes ++;
 			UniqueNodes = xrealloc(UniqueNodes, (numNodes * sizeof(char *)));
 			UniqueNodes[numNodes-1] = strdup(TasksNodes[u]);
+		}
+
+		if (u == TASKID)
+		{
+			NodeIndex = (found ? v - 1 : numNodes - 1);
+			IsFirstRankOnNode = !found;
 		}
 	}
 
@@ -1296,6 +1310,7 @@ void PMPI_Init_Wrapper (MPI_Fint *ierror)
 	}
 
 	Gather_Nodes_Info ();
+	Uncore_Readers_Prepare ();
 
 #if defined(MPI_SUPPORTS_MPI_COMM_SPAWN)
 	PMPI_Comm_create_keyval (MPI_COMM_DUP_FN, MPI_COMM_NULL_DELETE_FN, &XTR_SPAWNED_INTERCOMM, (void *)0);
@@ -1330,6 +1345,8 @@ void PMPI_Init_Wrapper (MPI_Fint *ierror)
 
 	Start_Uncore_Service();
 #endif
+
+	Uncore_Readers_Start (MPI_Init_end_time);
 
 }
 
@@ -1410,6 +1427,7 @@ void PMPI_Init_thread_Wrapper (MPI_Fint *required, MPI_Fint *provided, MPI_Fint 
 	}
 
 	Gather_Nodes_Info ();
+	Uncore_Readers_Prepare ();
 
 #if defined(MPI_SUPPORTS_MPI_COMM_SPAWN)
 	PMPI_Comm_create_keyval (MPI_COMM_DUP_FN, MPI_COMM_NULL_DELETE_FN, &XTR_SPAWNED_INTERCOMM, (void *)0);
@@ -1444,6 +1462,8 @@ void PMPI_Init_thread_Wrapper (MPI_Fint *required, MPI_Fint *provided, MPI_Fint 
 
 	Start_Uncore_Service();
 #endif
+
+	Uncore_Readers_Start (MPI_Init_end_time);
 }
 #endif /* MPI_HAS_INIT_THREAD_F */
 
@@ -1479,6 +1499,7 @@ void PMPI_Finalize_Wrapper (MPI_Fint *ierror)
 #if defined(MPI_SUPPORTS_MPI_COMM_SPAWN)
 	Stop_Uncore_Service();
 #endif
+	Uncore_Readers_Stop ();
 
 	iotimer_t current_time = TIME;
 	xtr_stats_MPI_update_other(begin_time, current_time);
@@ -2205,6 +2226,7 @@ int MPI_Init_C_Wrapper (int *argc, char ***argv)
 	}
 
 	Gather_Nodes_Info ();
+	Uncore_Readers_Prepare ();
 
 #if defined(MPI_SUPPORTS_MPI_COMM_SPAWN)
 	PMPI_Comm_create_keyval (MPI_COMM_DUP_FN, MPI_COMM_NULL_DELETE_FN, &XTR_SPAWNED_INTERCOMM, (void *)0);
@@ -2238,6 +2260,8 @@ int MPI_Init_C_Wrapper (int *argc, char ***argv)
 
 	Start_Uncore_Service();
 #endif
+
+	Uncore_Readers_Start (MPI_Init_end_time);
 
 	return val;
 }
@@ -2315,6 +2339,7 @@ int MPI_Init_thread_C_Wrapper (int *argc, char ***argv, int required, int *provi
 	}
 
 	Gather_Nodes_Info ();
+	Uncore_Readers_Prepare ();
 
 #if defined(MPI_SUPPORTS_MPI_COMM_SPAWN)
 	PMPI_Comm_create_keyval (MPI_COMM_DUP_FN, MPI_COMM_NULL_DELETE_FN, &XTR_SPAWNED_INTERCOMM, (void *)0);
@@ -2349,6 +2374,8 @@ int MPI_Init_thread_C_Wrapper (int *argc, char ***argv, int required, int *provi
 
 	Start_Uncore_Service();
 #endif
+
+	Uncore_Readers_Start (MPI_Init_end_time);
 
 	return val;
 }
@@ -2400,6 +2427,7 @@ int MPI_Finalize_C_Wrapper (void)
 #if defined(MPI_SUPPORTS_MPI_COMM_SPAWN)
 	Stop_Uncore_Service();
 #endif
+	Uncore_Readers_Stop ();
 
 	iotimer_t current_time = TIME;
 	xtr_stats_MPI_update_other(begin_time, current_time);

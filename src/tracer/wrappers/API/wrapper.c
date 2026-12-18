@@ -579,6 +579,38 @@ static int Extrae_Application_isMPI = FALSE;
 static int Extrae_Application_isSHMEM = FALSE;
 static int Extrae_Application_isGASPI = FALSE;
 
+/* Whether <counters><uncore> is enabled */
+static int Extrae_Uncore_requested = FALSE;
+
+int Extrae_get_UncoreRequested (void)
+{
+	return Extrae_Uncore_requested;
+}
+
+void Extrae_set_UncoreRequested (int b)
+{
+	Extrae_Uncore_requested = b;
+}
+
+/* For files that are not built with EMBED_MERGE_IN_TRACE */
+int Extrae_get_MergeAfterTracing (void)
+{
+#if defined(EMBED_MERGE_IN_TRACE)
+	return MergeAfterTracing;
+#else
+	return FALSE;
+#endif
+}
+
+void Extrae_set_MergeAfterTracing (int b)
+{
+#if defined(EMBED_MERGE_IN_TRACE)
+	MergeAfterTracing = b;
+#else
+	UNREFERENCED_PARAMETER(b);
+#endif
+}
+
 int Extrae_get_ApplicationIsMPI (void)
 {
 	return Extrae_Application_isMPI;
@@ -1997,8 +2029,10 @@ Backend_initialize_events(int me, int forked)
 		Trace_Mode_Change(0, ApplBegin_Time);
 
 #if USE_HARDWARE_COUNTERS
-		/* Write hardware counter definitions into the .sym file */
-		if (me == 0 && !forked)
+		/* Write hardware counter definitions into the .sym file (also each uncore
+		   reader started by the MPI tracing library, as each writes its own .sym) */
+		if ((me == 0 || (getenv("EXTRAE_UNCORE_SERVICE_WORKER") != NULL &&
+		                 getenv("EXTRAE_UNCORE_TASKID") != NULL)) && !forked)
 		{
 			unsigned count;
 			HWC_Definition_t *hwc_defs = HWCBE_GET_COUNTER_DEFINITIONS(&count);
@@ -3078,6 +3112,13 @@ void Extrae_AddSyncEntryToLocalSYM(unsigned long long sync_time)
 
 	if (gethostname (hostname, sizeof(hostname)) != 0)
 		sprintf (hostname, "localhost");
+
+	/* Uncore readers started by the MPI tracing library synchronize with the rank that started them */
+	char *uncore_sync_time = getenv("EXTRAE_UNCORE_SYNC_TIME");
+	if ((getenv("EXTRAE_UNCORE_SERVICE_WORKER") != NULL) && (uncore_sync_time != NULL))
+	{
+		sync_time = strtoull(uncore_sync_time, NULL, 10);
+	}
 
 	FileName_PTT(trace_sym, Get_TemporalDir(TASKID), appl_name, hostname, getpid(), TASKID, 0 /* THREADID -- force write at TASK level */, EXT_SYM);
 

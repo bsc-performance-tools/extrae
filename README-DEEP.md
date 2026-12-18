@@ -120,6 +120,8 @@ To optionally collect uncore counter data for PROFET analysis, the user needs to
 ```
 Uncore counters are sampled every ```10m``` by default. To change the period, set the environment variable ```EXTRAE_UNCORE_PERIOD``` (e.g. ```export EXTRAE_UNCORE_PERIOD=1m```).
 
+MPI applications can instead run as usual (e.g. with ```trace.sh```), without steps 2 and 3: with ```<uncore>``` enabled, the MPI tracing library starts the uncore readers on each node at ```MPI_Init```, and merges their traces with the application's at ```MPI_Finalize``` if ```<merge>``` is enabled.
+
 2. Use the new launcher script ```extrae-uncore``` with the ```--dry-run``` flag to estimate the necessary additional resources to collect uncore data. We also recommend to add the ```--balance``` flag, which assigns the same number of processes to each socket of the node to avoid imbalances.
 ```
     ${EBROOTEXTRAE}/bin/extrae-uncore --dry-run --balance <extrae_xml_config_file> <extrae_tracing_library.so> <app_binary>

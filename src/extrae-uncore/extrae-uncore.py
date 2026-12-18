@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 
 import argparse
+import glob
 import subprocess
 from subprocess import PIPE
 import os
@@ -249,6 +250,62 @@ def sort_keys_by_second_last_token(keys_dict):
     return sorted_keys
 
 
+def xml_env(value):
+    """
+    Return an XML value, replacing $VAR$ by the contents of environment variable VAR, as Extrae does.
+    """
+    if (value != None) and (len(value.strip()) > 1) and value.strip().startswith('$') and value.strip().endswith('$'):
+        return os.getenv(value.strip()[1:-1])
+    return value
+
+
+def gather_reader_traces(num_readers):
+    """
+    Gather the traces of the readers started by the MPI tracing library into TRACE-UNCORE.mpits/.sym.
+    Readers without a trace are skipped and the next ones renumbered, as the merger needs consecutive tasks.
+
+    Parameters:
+        num_readers (int): Number of readers in all nodes.
+    Returns:
+        int: Number of readers gathered.
+    """
+    mpits_lines = []
+    sym_lines = []
+    task = 0
+    for i in range(num_readers):
+        reader = './TRACE-UNCORE.' + str(i)
+        lines = []
+        if os.path.isfile(reader + '.mpits'):
+            with open(reader + '.mpits', 'r') as reader_mpits:
+                lines = [line for line in reader_mpits.readlines() if line.strip()]
+
+        if (len(lines) == 0) or any(not os.path.isfile(line.split()[0]) for line in lines):
+            print("Extrae: WARNING: Uncore reader " + str(i) + " did not write its trace.")
+        else:
+            for line in lines:
+                # Trace files are named <prefix>@<host>.<pid:10><task:6><thread:6>.<ext>
+                base = line.split()[0][:-len('.mpit')]
+                new_base = base[:-12] + '%06d' % task + base[-6:]
+                for name in glob.glob(glob.escape(base) + '.*'):
+                    os.rename(name, new_base + name[len(base):])
+                mpits_lines.append(line.replace(base, new_base, 1))
+            if os.path.isfile(reader + '.sym'):
+                with open(reader + '.sym', 'r') as reader_sym:
+                    sym_lines += [line for line in reader_sym.readlines() if line not in sym_lines]
+            task += 1
+
+        for ext in ['.mpits', '.sym']:
+            if os.path.isfile(reader + ext):
+                os.unlink(reader + ext)
+
+    if (task > 0):
+        with open('./TRACE-UNCORE.mpits', 'w') as uncore_mpits:
+            uncore_mpits.writelines(mpits_lines)
+        with open('./TRACE-UNCORE.sym', 'w') as uncore_sym:
+            uncore_sym.writelines(sym_lines)
+    return task
+
+
 # Parse arguments
 parser = argparse.ArgumentParser(description='Extrae launcher')
 
@@ -262,7 +319,36 @@ parser.add_argument('xml_config_file', help='Extrae XML configuration file')
 parser.add_argument('preload_tracing_library',
                     help='Extrae tracing library that will be loaded with LD_PRELOAD')
 
-args, unknown_args = parser.parse_known_args()
+# Options used by the MPI tracing library when it starts the uncore readers itself (see src/tracer/wrappers/MPI/mpi_uncore.c)
+library_parser = argparse.ArgumentParser(description='Extrae uncore readers started by the MPI tracing library')
+library_parser.add_argument('--prepare-readers', metavar='FILE', action='store', type=str,
+                            help='Writes the configuration of the readers to FILE and prints how many are needed per node')
+library_parser.add_argument('--finish-readers', metavar='NUM_READERS', action='store', type=int,
+                            help='Gathers the traces of the readers and merges them with the application if --merge is given')
+library_parser.add_argument('--directory', metavar='DIR', action='store', type=str, default='.',
+                            help='Directory where the readers were started')
+library_parser.add_argument('--app-mpits', metavar='FILE', action='store', type=str, default='./TRACE.mpits',
+                            help='Application .mpits file')
+library_parser.add_argument('--merge', action='store_true',
+                            help='Merges the traces if <merge> is enabled')
+library_parser.add_argument('xml_config_file', help='Extrae XML configuration file')
+
+# These options are only recognized as first argument, so that they never take the application's arguments
+if (len(sys.argv) > 1) and (sys.argv[1] in ['--prepare-readers', '--finish-readers']):
+    args = library_parser.parse_args()
+    args.balance = False
+    args.dry_run = False
+    args.no_detect = None
+    args.preload_tracing_library = 'libmpitrace.so'
+    unknown_args = []
+    os.chdir(args.directory)
+else:
+    args, unknown_args = parser.parse_known_args()
+    args.prepare_readers = None
+    args.finish_readers = None
+    args.app_mpits = './TRACE.mpits'
+Prepare_readers = args.prepare_readers
+Finish_readers = args.finish_readers
 AutoBalanceReadersPerSocket = args.balance
 Dryrun = args.dry_run
 NoDetect = args.no_detect
@@ -332,8 +418,8 @@ if i_am_master_process():
     uncore_tag = root.find('counters/uncore')
 
     if (uncore_tag != None):
-        enabled = uncore_tag.get('enabled')
-        counter_list = uncore_tag.text
+        enabled = xml_env(uncore_tag.get('enabled'))
+        counter_list = xml_env(uncore_tag.text)
 
         if (enabled == "yes") and (counter_list):
             print("Extrae: Parsing uncore counters")
@@ -351,7 +437,15 @@ if i_am_master_process():
             print("Extrae: Parsing network counters")
             parse_network_counters(counter_list.strip().split(','))
 
-    if (len(ExternalCounters) > 0):
+    if (Finish_readers != None):
+        Enable_uncore_service = True
+        Automerge = Automerge and args.merge
+        if (gather_reader_traces(Finish_readers) == 0):
+            print("Extrae: WARNING: No uncore reader wrote its trace.")
+        if os.path.isfile('./extrae_uncore.xml'):
+            os.unlink('./extrae_uncore.xml')
+
+    elif (len(ExternalCounters) > 0):
         if not Dryrun:
             print("Extrae: Activating service to measure uncore counters.")
 
@@ -480,7 +574,23 @@ if i_am_master_process():
         print(Sets_str)
 
         # Generate extrae_uncore.xml
-        if (Tracing_MPI):
+        if (Prepare_readers):
+            # A single config file for the readers started by the MPI tracing library, which gives each one its
+            # trace prefix. They share the nodes with the application, so they use a smaller buffer.
+            with open(Extrae_uncore_template, 'r') as template:
+                with open(Prepare_readers, 'w') as extrae_uncore_xml:
+                    lines = template.readlines()
+                    for line in lines:
+                        line = re.sub(r'@sub_COUNTER_SETS@', Sets_str, line)
+                        line = re.sub(r'@sub_SAMPLING_PERIOD@', Uncore_period, line)
+                        line = re.sub(r'@sub_TRACE_PREFIX@', '$EXTRAE_UNCORE_TRACE_PREFIX$', line)
+                        line = re.sub(r'@sub_BUFFER_SIZE@', '100000', line)
+                        extrae_uncore_xml.write(line)
+
+            print("EXTRAE_UNCORE_READERS=" + str(num_readers), flush=True)
+            sys.exit(0)
+
+        elif (Tracing_MPI):
             # A single config file with multiple sets rotating (MPI environment)
             with open(Extrae_uncore_template, 'r') as template:
                 with open('./extrae_uncore.xml', 'w') as extrae_uncore_xml:
@@ -488,7 +598,8 @@ if i_am_master_process():
                     for line in lines:
                         line = re.sub(r'@sub_COUNTER_SETS@', Sets_str, line)
                         line = re.sub(r'@sub_SAMPLING_PERIOD@', Uncore_period, line)
-                        line = re.sub(r'@sub_READER_ID@', '', line)
+                        line = re.sub(r'@sub_TRACE_PREFIX@', 'TRACE-UNCORE', line)
+                        line = re.sub(r'@sub_BUFFER_SIZE@', '5000000', line)
                         extrae_uncore_xml.write(line)
         else:
             # One config file per service process (non-MPI)
@@ -501,7 +612,8 @@ if i_am_master_process():
                             line = re.sub(r'@sub_COUNTER_SETS@', Sets[i], line)
                             line = re.sub(
                                 r'@sub_SAMPLING_PERIOD@', Uncore_period, line)
-                            line = re.sub(r'@sub_READER_ID@', suffix, line)
+                            line = re.sub(r'@sub_TRACE_PREFIX@', 'TRACE-UNCORE' + suffix, line)
+                            line = re.sub(r'@sub_BUFFER_SIZE@', '5000000', line)
                             extrae_uncore_xml.write(line)
 
         # Generate trace_uncore.sh to launch readers through MPI_Comm_spawn (MPI environment only)
@@ -535,11 +647,15 @@ if i_am_master_process():
         Enable_uncore_service = True
     else:
         # No need to activate uncore service
+        if Prepare_readers:
+            print("ERROR: None of the uncore counters in " + Extrae_config_file + " is available.")
+            sys.exit(-1)
         if Dryrun:
             print("Extrae: With the specified settings no extra processes are needed")
             sys.exit(0)
 
-    print("Extrae: Running user application: " + " ".join(unknown_args))
+    if (Finish_readers == None):
+        print("Extrae: Running user application: " + " ".join(unknown_args))
 
 # Run the user application
 if not Dryrun:
@@ -564,33 +680,35 @@ if not Dryrun:
             else:
                 uncore_pids.append(pid)
 
-    # Start the user application
-    app_pid = os.fork()
-    if app_pid == 0:
-        # if (Tracing_MPI):
-        #    os.putenv('EXTRAE_SKIP_AUTO_LIBRARY_INITIALIZE', '1')
-        if (Enable_uncore_service):
-            os.putenv('EXTRAE_DISABLE_MERGE', '1')
-        os.putenv('EXTRAE_CONFIG_FILE', Extrae_config_file)
-        os.putenv('LD_PRELOAD', Preload_app)
-        os.execvp(unknown_args[0], unknown_args[0:])
+    # The application already ran when gathering the readers started by the MPI tracing library
+    if (Finish_readers == None):
+        # Start the user application
+        app_pid = os.fork()
+        if app_pid == 0:
+            # if (Tracing_MPI):
+            #    os.putenv('EXTRAE_SKIP_AUTO_LIBRARY_INITIALIZE', '1')
+            if (Enable_uncore_service):
+                os.putenv('EXTRAE_DISABLE_MERGE', '1')
+            os.putenv('EXTRAE_CONFIG_FILE', Extrae_config_file)
+            os.putenv('LD_PRELOAD', Preload_app)
+            os.execvp(unknown_args[0], unknown_args[0:])
 
-    # Wait for user application to finish
-    os.waitpid(app_pid, 0)
+        # Wait for user application to finish
+        os.waitpid(app_pid, 0)
 
-    # Final clean-up
-    if Enable_uncore_service:
-        if Tracing_MPI:
-            os.unlink('./extrae_uncore.xml')
-            os.unlink(trace_uncore_sh)
-        else:
-            # Stop uncore service processes manually (non-MPI environment only)
-            for pid in uncore_pids:
-                #print("Throwing signal SIGQUIT to pid " + str(pid))
-                os.kill(pid, signal.SIGQUIT)
-            for i in range(num_readers):
-                suffix = ('-'+str(i+1) if i > 0 else '')
-                os.unlink('./extrae_uncore' + suffix + '.xml')
+        # Final clean-up
+        if Enable_uncore_service:
+            if Tracing_MPI:
+                os.unlink('./extrae_uncore.xml')
+                os.unlink(trace_uncore_sh)
+            else:
+                # Stop uncore service processes manually (non-MPI environment only)
+                for pid in uncore_pids:
+                    #print("Throwing signal SIGQUIT to pid " + str(pid))
+                    os.kill(pid, signal.SIGQUIT)
+                for i in range(num_readers):
+                    suffix = ('-'+str(i+1) if i > 0 else '')
+                    os.unlink('./extrae_uncore' + suffix + '.xml')
 
     # Merge step
     if i_am_master_process() and Enable_uncore_service:
@@ -650,7 +768,7 @@ if not Dryrun:
 
         # Parse TRACE-UNCORE.sym to include new object hierarchy id's
         uncore_sym_list = []
-        if Tracing_MPI:
+        if Tracing_MPI and os.path.isfile("./TRACE-UNCORE.sym"):
             uncore_sym_list.append("./TRACE-UNCORE.sym")
         else:
             for i in range(num_readers):
@@ -675,7 +793,7 @@ if not Dryrun:
 
         # Merge the mpits
         if (Automerge):
-            mpits_list = ['./TRACE.mpits'] + \
+            mpits_list = [args.app_mpits] + \
                 [item.replace('.sym', '.mpits') for item in uncore_sym_list]
             mpi2prv_cmd = Extrae_home + '/bin/mpi2prv ' + \
                 ' '.join("-f %s --" % item for item in mpits_list)

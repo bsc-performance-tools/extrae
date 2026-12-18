@@ -196,6 +196,12 @@ void Extrae_set_ApplicationIsMPI (int isMPI);
 void Extrae_set_ApplicationIsSHMEM (int isSHMEM);
 void Extrae_set_ApplicationIsGASPI (int isGASPI);
 
+int Extrae_get_UncoreRequested (void);
+void Extrae_set_UncoreRequested (int requested);
+
+int Extrae_get_MergeAfterTracing (void);
+void Extrae_set_MergeAfterTracing (int merge);
+
 #define Extrae_AnnotateCPU() xtr_AnnotateCPU(THREADID, LAST_READ_TIME, TRUE)
 void xtr_AnnotateCPU (int thread_id, UINT64 timestamp, int force_emission_now);
 

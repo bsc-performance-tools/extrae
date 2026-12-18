@@ -198,6 +198,9 @@ AC_CHECK_FUNC(sysconf, [AC_DEFINE([HAVE_SYSCONF],[1],[Define if have sysconf])])
 # Check for functions required to use huge pages in tracing buffer allocation
 AC_CHECK_FUNCS(posix_memalign madvise mmap)
 
+# Check for posix_spawn_file_actions_addclosefrom_np, used when starting the uncore readers
+AC_CHECK_FUNCS(posix_spawn_file_actions_addclosefrom_np)
+
 ## Check if we have MPI
 AX_PROG_MPI
 
